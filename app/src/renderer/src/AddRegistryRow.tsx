@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, JSX } from 'react'
 import { isLocalPath } from '../../shared/registryUrl'
+import { addRegistryRowTestIds as testIds } from './AddRegistryRow.testIds'
 
 export type AddRegistrySource = 'git' | 'folder'
 
@@ -68,6 +69,7 @@ function AddRegistryMenu({ form }: { form: AddRegistryForm }): JSX.Element {
         <button
           type="button"
           className="add-registry-button"
+          data-testid={testIds.addButton}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={(e) => {
@@ -79,11 +81,21 @@ function AddRegistryMenu({ form }: { form: AddRegistryForm }): JSX.Element {
         </button>
         {open ? (
           <div className="add-menu" role="menu" aria-label="Add registry">
-            <button type="button" role="menuitem" onClick={form.onStartGit}>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={testIds.gitOption}
+              onClick={form.onStartGit}
+            >
               Git repository…
               <span>GitHub or any Git URL</span>
             </button>
-            <button type="button" role="menuitem" onClick={form.onChooseFolder}>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid={testIds.folderOption}
+              onClick={form.onChooseFolder}
+            >
               Folder on this Mac…
               <span>
                 A folder of <span className="mono">SKILL.md</span> files, watched for changes
@@ -122,6 +134,7 @@ export function AddRegistryRow({ form }: { form: AddRegistryForm }): JSX.Element
             className="field-input"
             type="text"
             aria-label="Repository URL"
+            data-testid={testIds.urlInput}
             value={form.url}
             onChange={(e) => form.onUrlChange(e.target.value)}
             placeholder="https://github.com/org/repo"
@@ -130,10 +143,20 @@ export function AddRegistryRow({ form }: { form: AddRegistryForm }): JSX.Element
             autoFocus
           />
         )}
-        <button type="button" className="secondary" onClick={form.onCancel}>
+        <button
+          type="button"
+          className="secondary"
+          data-testid={testIds.cancelButton}
+          onClick={form.onCancel}
+        >
           Cancel
         </button>
-        <button type="submit" className="primary" disabled={form.busy || !form.url.trim()}>
+        <button
+          type="submit"
+          className="primary"
+          data-testid={testIds.submitButton}
+          disabled={form.busy || !form.url.trim()}
+        >
           {form.busy ? 'Adding…' : 'Add'}
         </button>
       </form>

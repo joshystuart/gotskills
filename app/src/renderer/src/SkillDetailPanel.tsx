@@ -17,6 +17,7 @@ import {
   targetStateLabel,
 } from './cataloguePresentation'
 import { ConflictNote } from './ConflictNote'
+import { skillDetailPanelTestIds as testIds } from './SkillDetailPanel.testIds'
 
 interface InstallActions {
   visible: boolean
@@ -154,6 +155,7 @@ export function SkillDetailPanel({
               <button
                 type="button"
                 className="detail-close"
+                data-testid={testIds.closeButton}
                 aria-label="Close skill detail"
                 onClick={onClose}
               >
@@ -181,6 +183,7 @@ export function SkillDetailPanel({
               <button
                 type="button"
                 className="primary install-primary"
+                data-testid={testIds.mainAction}
                 disabled={installActions.disabled}
                 onClick={mainAction.run}
               >
