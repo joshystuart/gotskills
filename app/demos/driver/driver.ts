@@ -29,6 +29,9 @@ export const FAST: Pacing = { moveMs: 0, typeDelayMs: 0, beatMs: 0, captionMs: 0
 
 const FRAME_MS = 16
 
+/** Height at the bottom of the window that the caption bar can cover. */
+const CAPTION_CLEARANCE = 110
+
 /**
  * Performs a scenario's visible actions. Each one takes a test ID, moves the overlaid cursor
  * to the element, acts, and returns once the UI has settled.
@@ -41,6 +44,7 @@ export interface DemoDriver {
   press(testId: string, key: string): Promise<void>
   hover(testId: string): Promise<void>
   waitFor(testId: string): Promise<void>
+  waitForHidden(testId: string): Promise<void>
   caption(text: string): Promise<void>
   pause(ms: number): Promise<void>
 }
@@ -67,7 +71,12 @@ export function createDriver(page: Page, pacing: Pacing): DemoDriver {
   async function visible(testId: string): Promise<Locator> {
     const target = page.getByTestId(testId)
     await target.waitFor({ state: 'visible' })
-    await target.scrollIntoViewIfNeeded()
+    await target.evaluate((el, clearBelow) => {
+      const box = el.getBoundingClientRect()
+      if (box.top < 60 || box.bottom > window.innerHeight - clearBelow) {
+        el.scrollIntoView({ block: 'center', behavior: 'instant' })
+      }
+    }, CAPTION_CLEARANCE)
     return target
   }
 
@@ -116,6 +125,9 @@ export function createDriver(page: Page, pacing: Pacing): DemoDriver {
     },
     async waitFor(testId) {
       await visible(testId)
+    },
+    async waitForHidden(testId) {
+      await page.getByTestId(testId).waitFor({ state: 'hidden' })
     },
     async caption(text) {
       await page.evaluate((caption) => window.__demoOverlay?.setCaption(caption), text)

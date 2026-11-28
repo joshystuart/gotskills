@@ -4,6 +4,7 @@ import { startDemoServer } from '../../scripts/demoServer.mjs'
 import { parseRecordArgs } from './args.ts'
 import { openDemoPage } from './browser.ts'
 import { createDriver, FAST, PACED } from './driver.ts'
+import { createModels } from '../models/index.ts'
 import { listScenarios, loadScenario } from './scenarios.ts'
 
 const OUTPUT_DIR = path.resolve(import.meta.dirname, '../../.demo-output')
@@ -23,7 +24,12 @@ async function record(name: string, fast: boolean): Promise<void> {
     const started = Date.now()
     try {
       const demo = createDriver(page, fast ? FAST : PACED)
-      await definition.steps({ caption: demo.caption, pause: demo.pause, demo })
+      await definition.steps({
+        ...createModels(demo),
+        caption: demo.caption,
+        pause: demo.pause,
+        demo,
+      })
       await demo.pause(END_HOLD_MS)
     } catch (error) {
       const shot = path.join(OUTPUT_DIR, `${name}-failure.png`)

@@ -1,8 +1,9 @@
 import type { SeedName } from '../../src/renderer/src/demo/seeds.ts'
+import type { Models } from '../models/index.ts'
 import type { DemoDriver } from './driver.ts'
 
-/** What a scenario's steps receive. */
-export interface ScenarioContext {
+/** What a scenario's steps receive: the driver's caption and pause, and the component models. */
+export interface ScenarioContext extends Models {
   caption: DemoDriver['caption']
   pause: DemoDriver['pause']
   demo: DemoDriver
