@@ -27,10 +27,12 @@ function recordingDriver(): { driver: DemoDriver; calls: Call[] } {
 }
 
 describe('component models', () => {
-  it('sidebar renames a registry by typing over the name and pressing Enter', async () => {
+  it('sidebar types a new registry name over the old one, then confirms it with Enter', async () => {
     const { driver, calls } = recordingDriver()
+    const { sidebar } = createModels(driver)
 
-    await createModels(driver).sidebar.renameTo('Acme Team')
+    await sidebar.typeRegistryName('Acme Team')
+    await sidebar.confirmRegistryName()
 
     expect(calls).toEqual([
       ['type', 'sidebar-rename-input', 'Acme Team'],
@@ -39,12 +41,15 @@ describe('component models', () => {
     ])
   })
 
-  it('sidebar opens a registry’s menu with a right-click on its row', async () => {
+  it('sidebar opens a registry’s menu with a right-click on its row and waits for it', async () => {
     const { driver, calls } = recordingDriver()
 
     await createModels(driver).sidebar.openRegistryMenu('acme')
 
-    expect(calls).toEqual([['rightClick', 'sidebar-registry-acme']])
+    expect(calls).toEqual([
+      ['rightClick', 'sidebar-registry-acme'],
+      ['waitFor', 'native-registry-menu'],
+    ])
   })
 
   it('registry menu chooses an item by its action', async () => {
@@ -57,8 +62,11 @@ describe('component models', () => {
 
   it('settings adds a Git registry through the add menu and the inline row', async () => {
     const { driver, calls } = recordingDriver()
+    const { settings } = createModels(driver)
 
-    await createModels(driver).settings.addRegistry('https://github.com/acme/skills')
+    await settings.startGitRegistry()
+    await settings.typeRegistryUrl('https://github.com/acme/skills')
+    await settings.confirmAddRegistry()
 
     expect(calls).toEqual([
       ['click', 'add-registry-row-add'],
@@ -71,7 +79,10 @@ describe('component models', () => {
   it('settings picks a registry colour from the colour panel', async () => {
     const { driver, calls } = recordingDriver()
 
-    await createModels(driver).settings.pickColour('acme', '#7C3AED')
+    const { settings } = createModels(driver)
+
+    await settings.openColourPicker('acme')
+    await settings.chooseColour('#7C3AED')
 
     expect(calls).toEqual([
       ['click', 'settings-view-registry-colour-acme'],

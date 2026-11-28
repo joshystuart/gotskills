@@ -4,7 +4,7 @@ import { startDemoServer } from '../../scripts/demoServer.mjs'
 import { createModels } from '../models/index.ts'
 import { parseRecordArgs, type RecordArgs } from './args.ts'
 import { openDemoPage } from './browser.ts'
-import { createDriver, FAST, PACED } from './driver.ts'
+import { BEATS, createDriver, FAST, PACED } from './driver.ts'
 import { listScenarios, loadScenario } from './scenarios.ts'
 import { beatSaver } from './snapshot.ts'
 
@@ -26,7 +26,11 @@ async function record({ name, fast, beats }: RecordArgs & { name: string }): Pro
     })
     const started = Date.now()
     try {
-      const demo = createDriver(page, fast ? FAST : PACED, beats ? beatSaver(page, beatsDir) : null)
+      const demo = createDriver(
+        page,
+        beats ? BEATS : fast ? FAST : PACED,
+        beats ? beatSaver(page, beatsDir) : null
+      )
       await definition.steps({
         ...createModels(demo),
         caption: demo.caption,

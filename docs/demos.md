@@ -40,3 +40,9 @@ Rules:
 - **Data comes from a seed.** If a scenario needs data no seed has, add it to a seed or add a seed, with fixed IDs, SHAs and dates. The fake backend follows the Rust backend's behaviour; read `app/src-tauri/src/backend/` rather than inventing one.
 
 The first run needs Chromium: `npx playwright install chromium` in `app/`.
+
+## Launch videos
+
+A launch video is a short, polished MP4 for a release post, made with the `launch-video` agent skill (`.agents/skills/launch-video/SKILL.md`). A scenario calls `beat(name)` at each moment the video needs; `npm run demo:record <scenario> --beats` freezes those moments into static HTML pages, and a story in `app/demos/stories/<slug>/story.html` stacks them and adds the camera, cursor, glows and captions. The skill's `render.sh <slug>` renders the story frame by frame to `app/.demo-output/launch/<slug>/`. Stories are kept in git, so after a UI change, re-freezing the beats and re-rendering updates the video.
+
+`app/demos/stories/add-rename-recolour-install/` is the first one, over the scenario of the same name.

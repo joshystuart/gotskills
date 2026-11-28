@@ -101,8 +101,8 @@ export function createNativeStandIns(doc: Document, deps: NativeStandInDeps) {
   }
 
   async function showRegistryMenu(req: RegistryMenuRequest): Promise<RegistryMenuAction | null> {
-    const registry = (await deps.listRegistries()).find((r) => r.id === req.registryId)
     const at = req.position ?? { ...pointer }
+    const registry = (await deps.listRegistries()).find((r) => r.id === req.registryId)
     const menu = element('div', 'demo-menu', ids.registryMenu)
     menu.setAttribute('role', 'menu')
     menu.style.left = `${at.x}px`

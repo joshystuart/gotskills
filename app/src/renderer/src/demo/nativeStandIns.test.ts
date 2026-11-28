@@ -59,6 +59,19 @@ describe('registry menu stand-in', () => {
     expect(document.querySelector(`[data-testid="${ids.registryMenu}"]`)).toBeNull()
   })
 
+  it('opens where the pointer was when asked, even if it moves while the menu loads', async () => {
+    const menus = standIns()
+    document.dispatchEvent(new MouseEvent('contextmenu', { clientX: 30, clientY: 90 }))
+    const choosing = menus.showRegistryMenu({ registryId: 'acme', busy: false })
+    document.dispatchEvent(new MouseEvent('pointermove', { clientX: 900, clientY: 700 }))
+    await settle()
+
+    const menu = byTestId(ids.registryMenu)
+    expect([menu.style.left, menu.style.top]).toEqual(['30px', '90px'])
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await choosing
+  })
+
   it('disables the changing items while busy, and Escape resolves with no action', async () => {
     const choosing = standIns().showRegistryMenu({ registryId: 'acme', busy: true })
     await settle()

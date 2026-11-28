@@ -22,7 +22,7 @@ Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/do
 
 ## Demo scenarios
 
-When adding or changing a demo scenario, a component model or a `data-testid`, read `docs/demos.md` first.
+When adding or changing a demo scenario, a component model or a `data-testid`, or making a launch or demo video, read `docs/demos.md` first.
 
 ## Checks
 

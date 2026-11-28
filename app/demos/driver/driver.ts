@@ -28,6 +28,12 @@ export const PACED: Pacing = {
 /** No pacing at all, to check that a scenario still works. */
 export const FAST: Pacing = { moveMs: 0, typeDelayMs: 0, beatMs: 0, captionMs: 0, pauses: false }
 
+/**
+ * Freezing beats: no cursor travel or typing delay, but the scenario's pauses still run, so a
+ * beat taken after a pause shows the UI after it has caught up.
+ */
+export const BEATS: Pacing = { ...FAST, pauses: true }
+
 const FRAME_MS = 16
 
 /** Height at the bottom of the window that the caption bar can cover. */
