@@ -691,54 +691,6 @@ button:disabled {
 }
 
 .skill-desc {
-  color: var(--muted);
-}
-
-.skill-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.skill-row-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.skill-row-main .dot {
-  margin-right: 2px;
-}
-
-.skill-name {
-  overflow: hidden;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.skill-conflict {
-  flex: none;
-  padding: 0 5px;
-  border: 1px solid var(--red-line-strong);
-  border-radius: 4px;
-  color: var(--red);
-  font-size: 0.6875rem;
-  white-space: nowrap;
-}
-
-.skill-registry {
-  overflow: hidden;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.skill-desc {
   overflow: hidden;
   padding-left: 17px;
   color: var(--muted);
