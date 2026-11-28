@@ -5,6 +5,7 @@
   "author": "Got Skills",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "demo": "node scripts/demo.mjs",
     "build": "tauri build",
     "build:release": "tauri build --bundles app,dmg,updater --config '{\"bundle\":{\"createUpdaterArtifacts\":true}}'",
     "render:dmg-background": "node scripts/render-dmg-background.mjs",
