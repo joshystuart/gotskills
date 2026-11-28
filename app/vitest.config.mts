@@ -9,7 +9,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     setupFiles: ['./vitest.setup.ts'],
-    include: ['src/**/*.{test,spec}.{ts,tsx}', 'scripts/**/*.test.ts'],
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'scripts/**/*.test.ts', 'demos/**/*.test.ts'],
     testTimeout: gitIntegrationTestTimeoutMs,
     silent: 'passed-only',
     reporters: ['default', 'junit'],

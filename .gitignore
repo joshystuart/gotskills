@@ -148,3 +148,6 @@ vite.config.mts.timestamp-*
 .scratch
 # Per-worktree dev instance state (app/scripts/dev.mjs)
 .gotskills-dev/
+
+# Demo recordings
+.demo-output/
