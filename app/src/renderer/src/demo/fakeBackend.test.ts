@@ -1,0 +1,156 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { RendererApi } from '../../../shared/ipc'
+import { createFakeBackend } from './fakeBackend'
+import { ACME_SKILLS_REGISTRY_ID, seeds } from './seeds'
+
+type Recorded = { event: 'syncStatus'; phase: string } | { event: 'catalogueUpdated' }
+
+function record(api: RendererApi): Recorded[] {
+  const events: Recorded[] = []
+  api.onSyncStatus((status) => events.push({ event: 'syncStatus', phase: status.phase }))
+  api.onCatalogueUpdated(() => events.push({ event: 'catalogueUpdated' }))
+  return events
+}
+
+describe('fake backend on the empty seed', () => {
+  it('adds the acme/skills remote, syncs it and puts its skills in the catalogue', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    const events = record(api)
+
+    const added = await api.addRegistry({ url: 'https://github.com/acme/skills' })
+
+    expect(added).toMatchObject({
+      id: ACME_SKILLS_REGISTRY_ID,
+      source: 'git',
+      url: 'https://github.com/acme/skills',
+      branch: 'main',
+      automaticName: 'acme/skills',
+      githubOwner: 'acme',
+      githubRepo: 'skills',
+      name: null,
+      colour: null,
+      enabled: true,
+      syncStatus: { phase: 'synced', revision: '4f2c9e1a7b3d5f60812c4e6a8b0d2f4a6c8e0b13' },
+    })
+    expect(await api.listRegistries()).toEqual([added])
+    const catalogue = await api.getCatalogue()
+    expect(catalogue.syncStatus.phase).toBe('synced')
+    expect(catalogue.skills.map((skill) => skill.id)).toContain(
+      `${ACME_SKILLS_REGISTRY_ID}/code-review`
+    )
+    expect(catalogue.skills.every((skill) => skill.registryLabel === 'acme/skills')).toBe(true)
+    expect(events).toEqual([
+      { event: 'syncStatus', phase: 'syncing' },
+      { event: 'catalogueUpdated' },
+      { event: 'syncStatus', phase: 'synced' },
+    ])
+  })
+
+  it('renames the registry and shows the new name on its skills', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    await api.addRegistry({ url: 'https://github.com/acme/skills' })
+    const events = record(api)
+
+    const renamed = await api.updateRegistry({ id: ACME_SKILLS_REGISTRY_ID, name: '  Acme Team ' })
+
+    expect(renamed.name).toBe('Acme Team')
+    expect((await api.listRegistries())[0].name).toBe('Acme Team')
+    const { skills } = await api.getCatalogue()
+    expect(new Set(skills.map((skill) => skill.registryLabel))).toEqual(new Set(['Acme Team']))
+    expect(events).toEqual([
+      { event: 'catalogueUpdated' },
+      { event: 'syncStatus', phase: 'synced' },
+    ])
+  })
+
+  it('saves a colour in lowercase and rejects one that is not #rrggbb', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    await api.addRegistry({ url: 'https://github.com/acme/skills' })
+
+    await api.updateRegistry({ id: ACME_SKILLS_REGISTRY_ID, colour: '#7C3AED' })
+
+    expect((await api.listRegistries())[0].colour).toBe('#7c3aed')
+    await expect(
+      api.updateRegistry({ id: ACME_SKILLS_REGISTRY_ID, colour: 'purple' })
+    ).rejects.toThrow('"purple" is not a #rrggbb colour.')
+  })
+
+  it('installs a skill to the chosen targets and reports it installed there', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    const added = await api.addRegistry({ url: 'https://github.com/acme/skills' })
+    const events = record(api)
+
+    const result = await api.install({
+      registryId: ACME_SKILLS_REGISTRY_ID,
+      folderName: 'code-review',
+      targets: ['~/.claude/skills'],
+      mirrorRevision: added.syncStatus.revision ?? '',
+    })
+
+    expect(result.perTarget).toEqual([
+      {
+        target: '~/.claude/skills',
+        outcome: 'installed',
+        method: 'symlink',
+        paths: ['~/.claude/skills/code-review'],
+      },
+    ])
+    const { skills } = await api.getCatalogue()
+    const codeReview = skills.find((skill) => skill.folderName === 'code-review')
+    expect(codeReview?.perTarget).toEqual([
+      { target: '~/.claude/skills', state: 'installed', installedVersion: 'a1b2c3d' },
+      { target: '~/.agents/skills', state: 'not-installed' },
+    ])
+    expect(events).toEqual([{ event: 'catalogueUpdated' }])
+  })
+
+  it('fails to add a URL outside the remote world, as the backend does for an inaccessible remote', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+
+    await expect(api.addRegistry({ url: 'https://github.com/nobody/private' })).rejects.toThrow(
+      'Could not detect the default branch; specify a branch for this registry.'
+    )
+    expect(await api.listRegistries()).toEqual([])
+  })
+
+  it('keeps an installed skill as an orphaned installation after its registry is removed', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    await api.addRegistry({ url: 'https://github.com/acme/skills' })
+    await api.install({
+      registryId: ACME_SKILLS_REGISTRY_ID,
+      folderName: 'code-review',
+      targets: ['~/.claude/skills'],
+      mirrorRevision: '',
+    })
+
+    await api.removeRegistry(ACME_SKILLS_REGISTRY_ID)
+
+    expect(await api.listRegistries()).toEqual([])
+    const { skills } = await api.getCatalogue()
+    expect(skills.map((skill) => [skill.folderName, skill.orphaned])).toEqual([
+      ['code-review', true],
+    ])
+  })
+
+  it('stays syncing for the sync delay, so the UI can show it', async () => {
+    vi.useFakeTimers()
+    try {
+      const api = createFakeBackend(seeds.empty, { latencyMs: 100, syncMs: 1000 })
+      const adding = api.addRegistry({ url: 'https://github.com/acme/skills' })
+
+      await vi.advanceTimersByTimeAsync(600)
+      expect((await peek(api)).phase).toBe('syncing')
+      await vi.advanceTimersByTimeAsync(600)
+      await adding
+      expect((await peek(api)).phase).toBe('synced')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+async function peek(api: RendererApi) {
+  const reading = api.getSyncStatus()
+  await vi.advanceTimersByTimeAsync(100)
+  return reading
+}

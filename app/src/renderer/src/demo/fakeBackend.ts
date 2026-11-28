@@ -1,0 +1,730 @@
+import {
+  MAX_REGISTRY_NAME_LENGTH,
+  skillId,
+  type AddRegistryRequest,
+  type AppUpdateState,
+  type AutoUpdateResult,
+  type CatalogueSnapshot,
+  type InstallRequest,
+  type InstallResult,
+  type PerTargetState,
+  type ReconcileReport,
+  type RegistryMenuRequest,
+  type RegistryMenuAction,
+  type RegistryRecord,
+  type RegistrySource,
+  type RegistrySyncStatus,
+  type RendererApi,
+  type SkillSummary,
+  type SyncFailureReason,
+  type SyncStatus,
+  type UninstallRequest,
+  type UninstallResult,
+  type Unsubscribe,
+  type UpdateRegistryRequest,
+} from '../../../shared/ipc'
+import type { FakeRemote, FakeSkill, Seed } from './seeds'
+
+/** The parts of the app that open native UI; demo mode supplies HTML stand-ins. */
+export interface FakeNativeUi {
+  showRegistryMenu(req: RegistryMenuRequest): Promise<RegistryMenuAction | null>
+  chooseRegistryFolder(): Promise<string | null>
+}
+
+export interface FakeBackendOptions {
+  /** Delay before each call resolves, in milliseconds. */
+  latencyMs?: number
+  /** How long a Registry sync stays in `syncing`, in milliseconds. */
+  syncMs?: number
+  /** The current time as ISO-8601. */
+  now?: () => string
+  nativeUi?: FakeNativeUi
+}
+
+const DEFAULT_LATENCY_MS = 120
+const DEFAULT_SYNC_MS = 900
+const FAKE_CLI_VERSION = '1.5.15'
+
+interface Marker {
+  status: 'never' | 'synced' | 'failed'
+  lastSyncedAt: string | null
+  revision?: string
+  reason?: SyncFailureReason
+  stale: boolean
+}
+
+interface FakeRegistry {
+  id: string
+  source: RegistrySource
+  url: string
+  canonicalKey: string
+  branch: string
+  enabled: boolean
+  autoUpdate: boolean
+  githubOwner: string | null
+  githubRepo: string | null
+  colour: string | null
+  name: string | null
+  removed: boolean
+  syncing: boolean
+  marker: Marker
+  snapshot: FakeSkill[]
+}
+
+interface FakeInstall {
+  registryId: string
+  folderName: string
+  target: string
+  provenanceSha: string
+  installedAt: string
+}
+
+interface Canonical {
+  source: RegistrySource
+  url: string
+  key: string
+  githubOwner: string | null
+  githubRepo: string | null
+}
+
+const GITHUB_URL =
+  /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|git@github\.com:)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i
+
+function canonicalize(input: string, home: string): Canonical {
+  const trimmed = input.trim()
+  if (trimmed === '') throw new Error('Enter a registry URL or folder.')
+  if (trimmed.startsWith('/') || trimmed === '~' || trimmed.startsWith('~/')) {
+    const path = trimmed.startsWith('~') ? `${home}${trimmed.slice(1)}` : trimmed
+    const url = path.replace(/\/+$/, '')
+    return { source: 'local', url, key: `local:${url}`, githubOwner: null, githubRepo: null }
+  }
+  const github = GITHUB_URL.exec(trimmed)
+  if (github) {
+    const [, owner, repo] = github
+    return {
+      source: 'git',
+      url: `https://github.com/${owner}/${repo}`,
+      key: `github:${owner.toLowerCase()}/${repo.toLowerCase()}`,
+      githubOwner: owner,
+      githubRepo: repo,
+    }
+  }
+  const url = trimmed.replace(/\/+$/, '').replace(/\.git$/, '')
+  return {
+    source: 'git',
+    url,
+    key: `git:${url.toLowerCase()}`,
+    githubOwner: null,
+    githubRepo: null,
+  }
+}
+
+function automaticName(registry: FakeRegistry, home: string): string {
+  if (registry.source === 'local') {
+    return registry.url.startsWith(`${home}/`)
+      ? `~/${registry.url.slice(home.length + 1)}`
+      : registry.url
+  }
+  if (registry.githubOwner && registry.githubRepo) {
+    return `${registry.githubOwner}/${registry.githubRepo}`
+  }
+  try {
+    const parsed = new URL(registry.url)
+    return `${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`
+  } catch {
+    return registry.url
+  }
+}
+
+function shortSha(sha: string): string {
+  return sha.slice(0, 7)
+}
+
+function aggregate(registries: RegistrySyncStatus[]): SyncStatus {
+  if (registries.length === 0) return { phase: 'synced', lastSyncedAt: null, registries }
+  const lastSyncedAt =
+    registries
+      .map((registry) => registry.lastSyncedAt)
+      .filter((at): at is string => at !== null)
+      .sort()
+      .at(-1) ?? null
+  const visibleSkillCount = registries.reduce(
+    (total, registry) => total + (registry.visibleSkillCount ?? 0),
+    0
+  )
+  const failed = registries.filter((registry) => registry.phase === 'failed')
+  const base = { lastSyncedAt, visibleSkillCount, registries }
+  if (registries.some((registry) => registry.phase === 'syncing')) {
+    return { phase: 'syncing', ...base }
+  }
+  if (failed.length === 0) return { phase: 'synced', ...base }
+  if (failed.length < registries.length) return { phase: 'partial', ...base }
+  const reason = failed[0].reason
+  return failed.every((registry) => registry.reason === reason)
+    ? { phase: 'failed', reason, ...base }
+    : { phase: 'failed', ...base }
+}
+
+/**
+ * An in-memory RendererApi that behaves like the Rust backend as far as the UI can see:
+ * calls change state, later calls see the change, and events fire in the backend's order.
+ */
+export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}): RendererApi {
+  const latencyMs = options.latencyMs ?? DEFAULT_LATENCY_MS
+  const syncMs = options.syncMs ?? (latencyMs === 0 ? 0 : DEFAULT_SYNC_MS)
+  const now = options.now ?? (() => new Date().toISOString())
+  const nativeUi = options.nativeUi
+
+  const registries: FakeRegistry[] = []
+  const installs: FakeInstall[] = []
+  let appearance = { ...seed.appearance }
+  let appUpdate: AppUpdateState = seed.appUpdate
+  let autoDownload = true
+  let syncConcurrency = 4
+  let generatedIds = 0
+
+  const statusListeners = new Set<(status: SyncStatus) => void>()
+  const catalogueListeners = new Set<() => void>()
+  const autoUpdateListeners = new Set<(result: AutoUpdateResult) => void>()
+  const appUpdateListeners = new Set<(state: AppUpdateState) => void>()
+
+  function wait(ms: number): Promise<void> {
+    return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
+  }
+
+  function listen<T>(listeners: Set<T>, cb: T): Unsubscribe {
+    listeners.add(cb)
+    return () => {
+      listeners.delete(cb)
+    }
+  }
+
+  function remoteFor(key: string): FakeRemote | undefined {
+    return seed.remotes.find((remote) => canonicalize(remote.url, seed.home).key === key)
+  }
+
+  function nextId(): string {
+    generatedIds += 1
+    return `00000000-0000-4000-8000-${String(generatedIds).padStart(12, '0')}`
+  }
+
+  function registryStatus(registry: FakeRegistry): RegistrySyncStatus {
+    const { marker } = registry
+    const status: RegistrySyncStatus = {
+      registryId: registry.id,
+      phase: registry.syncing ? 'syncing' : marker.status === 'failed' ? 'failed' : 'synced',
+      lastSyncedAt: marker.lastSyncedAt,
+    }
+    if (registry.source === 'local') status.folderPath = registry.url
+    if (marker.status === 'failed') status.reason = marker.reason
+    if (marker.revision) status.revision = marker.revision
+    if (marker.lastSyncedAt) status.visibleSkillCount = registry.snapshot.length
+    if (marker.stale) status.stale = true
+    return status
+  }
+
+  function syncStatus(): SyncStatus {
+    return aggregate(
+      registries.filter((r) => r.enabled && !r.removed).map((r) => registryStatus(r))
+    )
+  }
+
+  function emitStatus(): void {
+    const status = syncStatus()
+    for (const cb of statusListeners) cb(status)
+  }
+
+  function catalogueUpdated(): void {
+    for (const cb of catalogueListeners) cb()
+  }
+
+  function setAppUpdate(state: AppUpdateState): void {
+    appUpdate = state
+    for (const cb of appUpdateListeners) cb(state)
+  }
+
+  function toRecord(registry: FakeRegistry): RegistryRecord {
+    return {
+      source: registry.source,
+      automaticName: automaticName(registry, seed.home),
+      id: registry.id,
+      url: registry.url,
+      branch: registry.branch,
+      enabled: registry.enabled,
+      autoUpdate: registry.autoUpdate,
+      githubOwner: registry.githubOwner,
+      githubRepo: registry.githubRepo,
+      colour: registry.colour,
+      name: registry.name,
+      syncStatus: registryStatus(registry),
+    }
+  }
+
+  function label(registry: FakeRegistry): string {
+    return registry.name ?? automaticName(registry, seed.home)
+  }
+
+  function liveRegistry(id: string): FakeRegistry {
+    const registry = registries.find((r) => r.id === id && !r.removed)
+    if (!registry) throw new Error(`Registry "${id}" is not configured`)
+    return registry
+  }
+
+  function installsOf(registryId: string, folderName?: string): FakeInstall[] {
+    return installs.filter(
+      (install) =>
+        install.registryId === registryId &&
+        (folderName === undefined || install.folderName === folderName)
+    )
+  }
+
+  function perTarget(registry: FakeRegistry, skill: FakeSkill): PerTargetState[] {
+    return seed.targets
+      .filter((target) => target.visible)
+      .map((target) => {
+        const install = installs.find(
+          (i) =>
+            i.registryId === registry.id &&
+            i.folderName === skill.folderName &&
+            i.target === target.id
+        )
+        if (!install) return { target: target.id, state: 'not-installed' }
+        return {
+          target: target.id,
+          state: install.provenanceSha === skill.provenanceSha ? 'installed' : 'update-available',
+          installedVersion: shortSha(install.provenanceSha),
+        }
+      })
+  }
+
+  function catalogue(): CatalogueSnapshot {
+    const rows = registries
+      .flatMap((registry) => registry.snapshot.map((skill) => ({ registry, skill })))
+      .sort(
+        (a, b) =>
+          a.skill.name.localeCompare(b.skill.name, undefined, { sensitivity: 'base' }) ||
+          a.registry.id.localeCompare(b.registry.id)
+      )
+    const included = rows.flatMap(({ registry, skill }) => {
+      const installed = installsOf(registry.id, skill.folderName).length > 0
+      if (registry.removed) return installed ? [{ registry, skill, available: false }] : []
+      if (!registry.enabled) return installed ? [{ registry, skill, available: false }] : []
+      return [{ registry, skill, available: true }]
+    })
+    const folderCounts = new Map<string, number>()
+    for (const { skill, available } of included) {
+      if (available)
+        folderCounts.set(skill.folderName, (folderCounts.get(skill.folderName) ?? 0) + 1)
+    }
+    const skills: SkillSummary[] = included.map(({ registry, skill, available }) => ({
+      registryId: registry.id,
+      folderName: skill.folderName,
+      id: skillId(registry.id, skill.folderName),
+      name: skill.name,
+      description: skill.description,
+      registryLabel: label(registry),
+      conflict: available && (folderCounts.get(skill.folderName) ?? 0) > 1,
+      stale: registry.marker.stale,
+      orphaned: registry.removed,
+      latestVersion: shortSha(skill.provenanceSha),
+      updatedAt: skill.updatedAt,
+      softDeleted: false,
+      perTarget: perTarget(registry, skill),
+    }))
+    return { skills, syncStatus: syncStatus() }
+  }
+
+  function applyAutoUpdates(registry: FakeRegistry): void {
+    if (!registry.enabled || !registry.autoUpdate || registry.removed) return
+    const result: AutoUpdateResult = {
+      registryId: registry.id,
+      registryLabel: label(registry),
+      updated: [],
+      failed: [],
+    }
+    for (const skill of registry.snapshot) {
+      const stale = installsOf(registry.id, skill.folderName).filter(
+        (install) => install.provenanceSha !== skill.provenanceSha
+      )
+      if (stale.length === 0) continue
+      for (const install of stale) install.provenanceSha = skill.provenanceSha
+      result.updated.push({
+        folderName: skill.folderName,
+        name: skill.name,
+        targets: stale.map((install) => install.target),
+      })
+    }
+    if (result.updated.length === 0) return
+    for (const cb of autoUpdateListeners) cb(result)
+    catalogueUpdated()
+  }
+
+  async function sync(registry: FakeRegistry): Promise<RegistrySyncStatus> {
+    registry.syncing = true
+    emitStatus()
+    await wait(syncMs)
+    const remote = remoteFor(registry.canonicalKey)
+    if (remote) {
+      registry.marker = {
+        status: 'synced',
+        lastSyncedAt: now(),
+        revision: remote.revision,
+        stale: false,
+      }
+      registry.snapshot = remote.skills
+    } else {
+      registry.marker = {
+        ...registry.marker,
+        status: 'failed',
+        reason: registry.source === 'local' ? 'folder-not-found' : 'access-required',
+        stale: registry.marker.lastSyncedAt !== null,
+      }
+    }
+    registry.syncing = false
+    if (remote) applyAutoUpdates(registry)
+    return registryStatus(registry)
+  }
+
+  function forgetIfExhausted(registry: FakeRegistry): void {
+    if (!registry.removed || installsOf(registry.id).length > 0) return
+    registries.splice(registries.indexOf(registry), 1)
+  }
+
+  function newRegistry(canonical: Canonical, id: string, branch: string): FakeRegistry {
+    return {
+      id,
+      source: canonical.source,
+      url: canonical.url,
+      canonicalKey: canonical.key,
+      branch,
+      enabled: true,
+      autoUpdate: false,
+      githubOwner: canonical.githubOwner,
+      githubRepo: canonical.githubRepo,
+      colour: null,
+      name: null,
+      removed: false,
+      syncing: false,
+      marker: { status: 'never', lastSyncedAt: null, stale: false },
+      snapshot: [],
+    }
+  }
+
+  for (const seeded of seed.registries) {
+    const canonical = canonicalize(seeded.url, seed.home)
+    const remote = remoteFor(canonical.key)
+    if (!remote) throw new Error(`Seed registry ${seeded.url} has no remote`)
+    const registry = newRegistry(canonical, remote.registryId, remote.branch)
+    registry.name = seeded.name ?? null
+    registry.colour = seeded.colour?.toLowerCase() ?? null
+    registry.enabled = seeded.enabled ?? true
+    registry.autoUpdate = seeded.autoUpdate ?? false
+    registry.marker = {
+      status: 'synced',
+      lastSyncedAt: seeded.lastSyncedAt,
+      revision: remote.revision,
+      stale: false,
+    }
+    registry.snapshot = remote.skills
+    registries.push(registry)
+  }
+  for (const seeded of seed.installs) {
+    const registry = registries.find((r) => r.id === seeded.registryId)
+    const skill = registry?.snapshot.find((s) => s.folderName === seeded.folderName)
+    if (!skill) throw new Error(`Seed install ${seeded.registryId}/${seeded.folderName} is unknown`)
+    for (const target of seeded.targets) {
+      installs.push({
+        registryId: seeded.registryId,
+        folderName: seeded.folderName,
+        target,
+        provenanceSha: skill.provenanceSha,
+        installedAt: seeded.installedAt,
+      })
+    }
+  }
+
+  async function addRegistry(req: AddRegistryRequest): Promise<RegistryRecord> {
+    await wait(latencyMs)
+    const canonical = canonicalize(req.url, seed.home)
+    const existing = registries.find((r) => r.canonicalKey === canonical.key && !r.removed)
+    if (existing) {
+      throw new Error(
+        `A registry for ${label(existing)} is already configured (id ${existing.id}).`
+      )
+    }
+    const remote = remoteFor(canonical.key)
+    if (!remote && canonical.source === 'local') {
+      throw new Error('Cannot open registry folder: No such file or directory (os error 2)')
+    }
+    const requestedBranch = req.branch?.trim()
+    const branch =
+      canonical.source === 'local' ? '' : requestedBranch || remote?.branch || undefined
+    if (branch === undefined) {
+      throw new Error('Could not detect the default branch; specify a branch for this registry.')
+    }
+    const registry = newRegistry(canonical, remote?.registryId ?? nextId(), branch)
+    registry.enabled = req.enabled ?? true
+    registries.push(registry)
+    if (registry.enabled) await sync(registry)
+    catalogueUpdated()
+    emitStatus()
+    return toRecord(registry)
+  }
+
+  async function updateRegistry(req: UpdateRegistryRequest): Promise<RegistryRecord> {
+    await wait(latencyMs)
+    const registry = liveRegistry(req.id)
+    const wasEnabled = registry.enabled
+    const hadAutoUpdate = registry.autoUpdate
+    let urlOrBranchChanged = false
+    if (req.url !== undefined && req.url.trim() !== registry.url) {
+      const canonical = canonicalize(req.url, seed.home)
+      const clash = registries.find(
+        (r) => r.canonicalKey === canonical.key && !r.removed && r.id !== registry.id
+      )
+      if (clash) {
+        throw new Error(`A registry for ${label(clash)} is already configured (id ${clash.id}).`)
+      }
+      registry.source = canonical.source
+      registry.url = canonical.url
+      registry.canonicalKey = canonical.key
+      registry.githubOwner = canonical.githubOwner
+      registry.githubRepo = canonical.githubRepo
+      if (canonical.source === 'local') registry.branch = ''
+      urlOrBranchChanged = true
+    }
+    const branch = req.branch?.trim()
+    if (registry.source === 'git' && branch && branch !== registry.branch) {
+      registry.branch = branch
+      urlOrBranchChanged = true
+    }
+    if (req.colour !== undefined) {
+      if (!/^#[0-9a-fA-F]{6}$/.test(req.colour)) {
+        throw new Error(`"${req.colour}" is not a #rrggbb colour.`)
+      }
+      registry.colour = req.colour.toLowerCase()
+    }
+    if (req.name !== undefined) {
+      const name = req.name.trim()
+      if ([...name].length > MAX_REGISTRY_NAME_LENGTH) {
+        throw new Error(`A registry name can be at most ${MAX_REGISTRY_NAME_LENGTH} characters.`)
+      }
+      registry.name = name === '' ? null : name
+    }
+    if (req.enabled !== undefined) registry.enabled = req.enabled
+    if (req.autoUpdate !== undefined) registry.autoUpdate = req.autoUpdate
+    const enabledFromDisabled = req.enabled === true && !wasEnabled
+    const autoUpdateEnabled = req.autoUpdate === true && !hadAutoUpdate
+    if (registry.enabled && (urlOrBranchChanged || enabledFromDisabled || autoUpdateEnabled)) {
+      await sync(registry)
+    }
+    catalogueUpdated()
+    emitStatus()
+    return toRecord(registry)
+  }
+
+  async function install(req: InstallRequest): Promise<InstallResult> {
+    await wait(latencyMs)
+    const registry = registries.find((r) => r.id === req.registryId)
+    const skill = registry?.snapshot.find((s) => s.folderName === req.folderName)
+    if (!registry || !skill) throw new Error(`Skill ${req.registryId}/${req.folderName} not found`)
+    const installedAt = now()
+    for (const target of req.targets) {
+      const existing = installs.find(
+        (i) =>
+          i.registryId === req.registryId && i.folderName === req.folderName && i.target === target
+      )
+      if (existing) {
+        existing.provenanceSha = skill.provenanceSha
+        existing.installedAt = installedAt
+      } else {
+        installs.push({
+          registryId: req.registryId,
+          folderName: req.folderName,
+          target,
+          provenanceSha: skill.provenanceSha,
+          installedAt,
+        })
+      }
+    }
+    catalogueUpdated()
+    return {
+      registryId: req.registryId,
+      folderName: req.folderName,
+      skillId: skillId(req.registryId, req.folderName),
+      mirrorRevision: req.mirrorRevision,
+      contentHash: skill.provenanceSha,
+      provenanceSha: skill.provenanceSha,
+      cliVersion: FAKE_CLI_VERSION,
+      perTarget: req.targets.map((target) => ({
+        target,
+        outcome: 'installed',
+        method: 'symlink',
+        paths: [`${target}/${req.folderName}`],
+      })),
+      installedAt,
+    }
+  }
+
+  async function uninstall(req: UninstallRequest): Promise<UninstallResult> {
+    await wait(latencyMs)
+    const removed = req.targets.map((target) => {
+      const index = installs.findIndex(
+        (i) =>
+          i.registryId === req.registryId && i.folderName === req.folderName && i.target === target
+      )
+      if (index === -1) return { target, outcome: 'skipped' as const, paths: [] }
+      installs.splice(index, 1)
+      return { target, outcome: 'installed' as const, paths: [`${target}/${req.folderName}`] }
+    })
+    const registry = registries.find((r) => r.id === req.registryId)
+    if (registry) forgetIfExhausted(registry)
+    catalogueUpdated()
+    return {
+      registryId: req.registryId,
+      folderName: req.folderName,
+      skillId: skillId(req.registryId, req.folderName),
+      perTarget: removed,
+    }
+  }
+
+  function reconcileReport(filter?: { registryId?: string; folderName?: string }): ReconcileReport {
+    const entries = catalogue()
+      .skills.filter(
+        (skill) =>
+          (filter?.registryId === undefined || skill.registryId === filter.registryId) &&
+          (filter?.folderName === undefined || skill.folderName === filter.folderName)
+      )
+      .flatMap((skill) =>
+        skill.perTarget.map((target) => ({
+          registryId: skill.registryId,
+          folderName: skill.folderName,
+          skillId: skill.id,
+          target: target.target,
+          state: target.state,
+          disk: [],
+          lockAgrees: true,
+        }))
+      )
+    return { scannedAt: now(), entries }
+  }
+
+  function findSkill(registryId: string, folderName: string): FakeSkill | undefined {
+    return registries
+      .find((r) => r.id === registryId)
+      ?.snapshot.find((skill) => skill.folderName === folderName)
+  }
+
+  return {
+    detectTargets: async () => {
+      await wait(latencyMs)
+      return { targets: seed.targets, agents: seed.agents }
+    },
+    install,
+    repair: install,
+    reconcile: async (req) => {
+      await wait(latencyMs)
+      return reconcileReport(req)
+    },
+    uninstall,
+    getCatalogue: async () => {
+      await wait(latencyMs)
+      return catalogue()
+    },
+    refresh: async () => {
+      await wait(latencyMs)
+      const statuses = await Promise.all(
+        registries.filter((r) => r.enabled && !r.removed).map((r) => sync(r))
+      )
+      emitStatus()
+      catalogueUpdated()
+      return { registries: statuses }
+    },
+    getSyncStatus: async () => {
+      await wait(latencyMs)
+      return syncStatus()
+    },
+    listRegistries: async () => {
+      await wait(latencyMs)
+      return registries.filter((r) => !r.removed).map((r) => toRecord(r))
+    },
+    addRegistry,
+    updateRegistry,
+    removeRegistry: async (id) => {
+      await wait(latencyMs)
+      const registry = registries.find((r) => r.id === id)
+      if (!registry) return
+      registry.removed = true
+      forgetIfExhausted(registry)
+      catalogueUpdated()
+      emitStatus()
+    },
+    syncRegistry: async (id) => {
+      await wait(latencyMs)
+      const registry = registries.find((r) => r.id === id)
+      if (!registry) throw new Error(`Registry "${id}" is not configured`)
+      if (!registry.enabled || registry.removed) return registryStatus(registry)
+      const status = await sync(registry)
+      catalogueUpdated()
+      emitStatus()
+      return status
+    },
+    listSkillFiles: async (req) => {
+      await wait(latencyMs)
+      const skill = findSkill(req.registryId, req.folderName)
+      if (!skill) return { files: [], unavailable: 'missing' }
+      return {
+        files: skill.files.map((file) => ({
+          path: file.path,
+          sizeBytes: new TextEncoder().encode(file.content).length,
+          viewable: true,
+        })),
+      }
+    },
+    readSkillFile: async (req) => {
+      await wait(latencyMs)
+      const file = findSkill(req.registryId, req.folderName)?.files.find((f) => f.path === req.path)
+      if (!file) return { path: req.path, sizeBytes: 0, kind: 'missing' }
+      return {
+        path: file.path,
+        sizeBytes: new TextEncoder().encode(file.content).length,
+        kind: 'text',
+        content: file.content,
+      }
+    },
+    showRegistryMenu: (req) => nativeUi?.showRegistryMenu(req) ?? Promise.resolve(null),
+    chooseRegistryFolder: () => nativeUi?.chooseRegistryFolder() ?? Promise.resolve(null),
+    getAppUpdateState: async () => appUpdate,
+    checkAppUpdate: async () => {
+      const currentVersion = appUpdate.currentVersion
+      setAppUpdate({ kind: 'checking', currentVersion })
+      await wait(latencyMs)
+      setAppUpdate({
+        kind: 'idle',
+        currentVersion,
+        lastCheck: { at: now(), result: 'up-to-date' },
+      })
+    },
+    getAutoDownloadAppUpdates: async () => autoDownload,
+    setAutoDownloadAppUpdates: async (enabled) => {
+      autoDownload = enabled
+    },
+    downloadAppUpdate: async () => {},
+    restartForAppUpdate: async () => {},
+    getAppearance: async () => appearance,
+    setTheme: async (theme) => {
+      appearance = { ...appearance, theme }
+    },
+    setFontSize: async (fontSize) => {
+      appearance = { ...appearance, fontSize }
+    },
+    getSyncConcurrency: async () => syncConcurrency,
+    setSyncConcurrency: async (concurrency) => {
+      syncConcurrency = concurrency
+    },
+    onAppUpdateState: (cb) => listen(appUpdateListeners, cb),
+    onSyncStatus: (cb) => listen(statusListeners, cb),
+    onCatalogueUpdated: (cb) => listen(catalogueListeners, cb),
+    onAutoUpdateResult: (cb) => listen(autoUpdateListeners, cb),
+  }
+}
