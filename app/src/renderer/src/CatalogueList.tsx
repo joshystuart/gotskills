@@ -67,8 +67,7 @@ function InstalledCell({
   return (
     <span className="installed-cell">
       <span className="sr-only">{spoken}</span>
-      <InstallGlyph level={level} />
-      {attention?.state === 'update-available' ? <UpdateIcon /> : null}
+      {attention?.state === 'update-available' ? <UpdateIcon /> : <InstallGlyph level={level} />}
       {attention?.label.cellText ? (
         <span aria-hidden="true" className={`installed-attention agent-${attention.label.tone}`}>
           <span className="glyph">{attention.label.glyph}</span>

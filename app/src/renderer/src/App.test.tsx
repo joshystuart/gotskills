@@ -1517,7 +1517,7 @@ describe('Catalogue table', () => {
     expect(within(alpha).getByText('Not installed')).toBeInTheDocument()
     expect(within(alpha).queryByText('—')).not.toBeInTheDocument()
     expect(updateIconOf(alpha)).toBeNull()
-    expect(installLevelOf(beta)).toBe('full')
+    expect(installLevelOf(beta)).toBeNull()
     expect(updateIconOf(beta)).not.toBeNull()
     expect(within(beta).queryByText('Update')).not.toBeInTheDocument()
     expect(
@@ -1586,7 +1586,7 @@ describe('Catalogue table', () => {
         selector: '.sr-only',
       })
     ).toBeInTheDocument()
-    expect(installLevelOf(beta)).toBe('partial')
+    expect(installLevelOf(beta)).toBeNull()
     expect(updateIconOf(beta)).not.toBeNull()
     expect(within(beta).queryByText('External')).not.toBeInTheDocument()
     const spoken = 'Installed in Claude Code. Update ready in Claude Code. External in Cursor'
@@ -2011,7 +2011,6 @@ describe('Catalogue table', () => {
 
   it.each([
     ['installed', 'full'],
-    ['update-available', 'full'],
     ['needs-repair', 'full'],
     ['removed-from-registry', 'full'],
     ['external', 'none'],
@@ -2034,6 +2033,26 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
 
     expect(installLevelOf(screen.getByRole('option'))).toBe(level)
+  })
+
+  it('shows the update icon in place of the install glyph', async () => {
+    const skills = [
+      skill({
+        id: 'alpha',
+        name: 'Alpha',
+        description: 'First skill',
+        perTarget: [
+          { target: '~/.claude/skills', state: 'update-available' },
+          { target: '~/.agents/skills', state: 'update-available' },
+        ],
+      }),
+    ]
+    render(<App api={fakeApi(syncStatus(), skills)} />)
+    await screen.findByText('Alpha')
+    const row = screen.getByRole('option')
+
+    expect(updateIconOf(row)).not.toBeNull()
+    expect(installLevelOf(row)).toBeNull()
   })
 
   it('never shows Other registry as text on a row', async () => {
