@@ -6,6 +6,7 @@ import type { DemoDriver } from './driver.ts'
 export interface ScenarioContext extends Models {
   caption: DemoDriver['caption']
   pause: DemoDriver['pause']
+  beat: DemoDriver['beat']
   demo: DemoDriver
 }
 

@@ -40,12 +40,15 @@ export function installOverlays(): void {
   function mount(): void {
     const root = document.documentElement
     const sheet = document.createElement('style')
+    sheet.dataset.demoOverlay = ''
     sheet.textContent = style
     const cursor = document.createElement('div')
     cursor.id = 'demo-cursor'
+    cursor.dataset.demoOverlay = ''
     cursor.innerHTML = arrow
     const caption = document.createElement('div')
     caption.id = 'demo-caption'
+    caption.dataset.demoOverlay = ''
     root.append(sheet, cursor, caption)
 
     document.addEventListener(
@@ -60,6 +63,7 @@ export function installOverlays(): void {
       (event) => {
         const ripple = document.createElement('div')
         ripple.className = 'demo-ripple'
+        ripple.dataset.demoOverlay = ''
         ripple.style.left = `${event.clientX}px`
         ripple.style.top = `${event.clientY}px`
         root.append(ripple)

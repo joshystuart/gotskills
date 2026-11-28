@@ -1,6 +1,6 @@
 # Demo scenarios
 
-A scenario is a scripted walkthrough of the app on mock data. `npm run demo:record <scenario>` in `app/` runs it in Chromium and records a video to `app/.demo-output/<scenario>.webm`, with a visible cursor, readable typing and captions. `npm run demo:record <scenario> --fast` runs it with no pacing and no video, to check it still works. `npm run demo:record` on its own lists the scenarios.
+A scenario is a scripted walkthrough of the app on mock data. `npm run demo:record <scenario>` in `app/` runs it in Chromium and records a video to `app/.demo-output/<scenario>.webm`, with a visible cursor, readable typing and captions. `npm run demo:record <scenario> --fast` runs it with no pacing and no video, to check it still works. `npm run demo:record` on its own lists the scenarios. `npm run demo:record <scenario> --beats` runs it fast and freezes each `beat(name)` the scenario calls into `app/.demo-output/<scenario>/beats/<name>.html`, for a launch video; `beat` does nothing in other runs.
 
 `npm run demo` serves the same demo app for clicking around by hand.
 

@@ -1,4 +1,5 @@
 import type { Locator, Page } from 'playwright'
+import { createBeatRecorder, type SaveBeat } from './beats.ts'
 import { easedPath, type Point } from './motion.ts'
 
 /** How a driver paces its actions for a viewer. */
@@ -47,10 +48,17 @@ export interface DemoDriver {
   waitForHidden(testId: string): Promise<void>
   caption(text: string): Promise<void>
   pause(ms: number): Promise<void>
+  /** Freeze the page as a launch-video beat; does nothing unless beats are on. */
+  beat(name: string): Promise<void>
 }
 
-/** A driver for `page`, paced by `pacing`. */
-export function createDriver(page: Page, pacing: Pacing): DemoDriver {
+/** A driver for `page`, paced by `pacing`, that saves beats with `saveBeat` when given one. */
+export function createDriver(
+  page: Page,
+  pacing: Pacing,
+  saveBeat: SaveBeat | null = null
+): DemoDriver {
+  const beat = createBeatRecorder(saveBeat)
   const viewport = page.viewportSize() ?? { width: 1180, height: 760 }
   let cursor: Point = { x: viewport.width / 2, y: viewport.height / 2 }
 
@@ -136,5 +144,6 @@ export function createDriver(page: Page, pacing: Pacing): DemoDriver {
     async pause(ms) {
       if (pacing.pauses) await wait(ms)
     },
+    beat,
   }
 }

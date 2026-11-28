@@ -21,6 +21,7 @@ function recordingDriver(): { driver: DemoDriver; calls: Call[] } {
     waitForHidden: log('waitForHidden'),
     caption: log('caption'),
     pause: log('pause'),
+    beat: log('beat'),
   }
   return { driver, calls }
 }

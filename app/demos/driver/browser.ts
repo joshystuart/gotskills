@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { sidebarTestIds } from '../../src/renderer/src/Sidebar.testIds.ts'
-import type { SeedName } from '../../src/renderer/src/demo/seeds.ts'
+import { seeds, type SeedName } from '../../src/renderer/src/demo/seeds.ts'
 import { installOverlays } from './overlays.ts'
-import { mainWindowSize } from './window.ts'
+import { colorSchemeFor, mainWindowSize } from './window.ts'
 
 /** The date every demo runs on, so relative times read the same in every recording. */
 export const DEMO_DATE = new Date('2026-11-28T09:41:00Z')
@@ -34,7 +34,7 @@ export interface OpenDemoPageOptions {
 
 /**
  * Open the demo app the same way for every recording: Chromium at the main window's size,
- * dark, with a frozen clock and the cursor and caption overlays.
+ * in the seed's colour scheme, with a frozen clock and the cursor and caption overlays.
  */
 export async function openDemoPage({
   url,
@@ -46,7 +46,7 @@ export async function openDemoPage({
   const browser = await chromium.launch()
   const context = await browser.newContext({
     viewport: size,
-    colorScheme: 'dark',
+    colorScheme: colorSchemeFor(seeds[seed]),
     ...(videoDir ? { recordVideo: { dir: videoDir, size } } : {}),
   })
   await context.addInitScript(installOverlays)
