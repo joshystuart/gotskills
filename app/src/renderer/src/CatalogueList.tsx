@@ -1,15 +1,22 @@
 import type { JSX } from 'react'
 import type { InstallTargetStatus, RegistryRecord, SkillSummary } from '../../shared/ipc'
 import type { ClickModifiers } from './catalogueSelection'
+import { ConflictNote } from './ConflictNote'
+import { InstallGlyph, UpdateIcon } from './InstallGlyph'
 import {
-  registryDotColour,
+  conflictPeers,
+  installLevel,
+  isInstalledLike,
   rowAttention,
+  skillRegistryColour,
   targetState,
   targetsWithSkill,
 } from './cataloguePresentation'
 
 interface CatalogueListProps {
   skills: SkillSummary[]
+  /** Every Skill in the Catalogue, so a Skill Conflict can name Registries outside the current view. */
+  allSkills: SkillSummary[]
   targets: InstallTargetStatus[]
   selectedId: string | null
   /** Rows in the multi-selection; when empty, the open row shows as selected. */
@@ -32,6 +39,7 @@ function InstalledCell({
 }): JSX.Element {
   const installed = targetsWithSkill(skill, targets)
   const attention = rowAttention(skill, targets)
+  const level = installLevel(skill, targets)
   const external = targets.filter((target) => targetState(skill, target.id) === 'external')
   const otherRegistry = targets.filter(
     (target) => targetState(skill, target.id) === 'other-registry'
@@ -40,7 +48,7 @@ function InstalledCell({
     return (
       <span className="installed-cell">
         <span className="sr-only">Not installed</span>
-        <span aria-hidden="true">—</span>
+        <InstallGlyph level={level} />
       </span>
     )
   }
@@ -54,18 +62,21 @@ function InstalledCell({
       ? [`Held by another registry in ${labelList(otherRegistry)}`]
       : []),
   ].join('. ')
+  const detailed =
+    external.length + otherRegistry.length > 0 || attention?.state === 'update-available'
   return (
     <span className="installed-cell">
       <span className="sr-only">{spoken}</span>
-      {installed.length > 0 ? <span aria-hidden="true">{installed.length}</span> : null}
-      {attention ? (
+      <InstallGlyph level={level} />
+      {attention?.state === 'update-available' ? <UpdateIcon /> : null}
+      {attention?.label.cellText ? (
         <span aria-hidden="true" className={`installed-attention agent-${attention.label.tone}`}>
           <span className="glyph">{attention.label.glyph}</span>
           <span>{attention.label.cellText}</span>
         </span>
       ) : null}
       <span role="tooltip" aria-hidden="true" className="installed-targets">
-        {external.length + otherRegistry.length > 0 ? spoken : labelList(installed)}
+        {detailed ? spoken : labelList(installed)}
       </span>
     </span>
   )
@@ -73,6 +84,7 @@ function InstalledCell({
 
 export function CatalogueList({
   skills,
+  allSkills,
   targets,
   selectedId,
   selectedIds,
@@ -115,27 +127,21 @@ export function CatalogueList({
                     role="img"
                     aria-label={skill.registryLabel}
                     title={skill.registryLabel}
-                    style={{
-                      background: registryDotColour(
-                        registriesById.get(skill.registryId) ?? {
-                          id: skill.registryId,
-                          enabled: true,
-                          colour: null,
-                        }
-                      ),
-                    }}
+                    style={{ background: skillRegistryColour(skill, registriesById) }}
                   />
                   <span className="skill-name">{skill.name}</span>
-                  {skill.conflict ? (
-                    <>
-                      <span className="skill-conflict" title="Skill Conflict">
-                        Conflict
-                      </span>
-                      <span className="skill-registry">{skill.registryLabel}</span>
-                    </>
+                  {skill.conflict && !isInstalledLike(skill) ? (
+                    <span className="skill-conflict" title="Skill Conflict">
+                      Conflict
+                    </span>
                   ) : null}
                 </span>
                 <span className="skill-desc">{skill.description}</span>
+                <ConflictNote
+                  skill={skill}
+                  peers={conflictPeers(skill, allSkills, registriesById)}
+                  registriesById={registriesById}
+                />
               </span>
               <InstalledCell skill={skill} targets={targets} />
             </button>

@@ -52,7 +52,7 @@ _Avoid_: Installed skill
 The POSIX-relative path from a registry mirror root to the skill directory containing `SKILL.md`. Used for git provenance (last-touching commit, content hash) and stored as `skill_path` in the database. May differ from the install key for nested catalog layouts (e.g. `skills/engineering/code-review/` with install key `code-review`).
 
 **Skill Conflict**:
-The condition where multiple registries supply skills with the same folder name. All remain visible in the catalogue.
+The condition where multiple registries supply skills with the same folder name. All remain visible in the catalogue. Each entry names the other registries that supply the name and marks the one that holds the install; only entries that are not installed are flagged as a conflict.
 _Avoid_: Duplicate skill
 
 **Agent**:
