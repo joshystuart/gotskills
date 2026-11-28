@@ -32,6 +32,7 @@ import { SkillDetailPanel } from './SkillDetailPanel'
 import { SkillFilesSection } from './SkillFilesSection'
 import {
   bannerMessage,
+  conflictPeers,
   deriveUpdateWork,
   filterByRegistry,
   isInstalledLike,
@@ -960,6 +961,7 @@ export function App({ api }: AppProps): JSX.Element {
               <section className="pane catalogue" aria-label="Catalogue">
                 <CatalogueList
                   skills={visibleSkills}
+                  allSkills={skills}
                   targets={visibleTargets}
                   selectedId={selectedId}
                   selectedIds={selection.ids}
@@ -972,6 +974,8 @@ export function App({ api }: AppProps): JSX.Element {
               {selected ? (
                 <SkillDetailPanel
                   skill={selected}
+                  conflictPeers={conflictPeers(selected, skills, registriesById)}
+                  registriesById={registriesById}
                   targets={visibleTargets}
                   installedOnly={installedOnly}
                   installActions={{

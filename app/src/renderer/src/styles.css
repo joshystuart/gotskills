@@ -690,15 +690,6 @@ button:disabled {
   white-space: nowrap;
 }
 
-.skill-registry {
-  overflow: hidden;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .skill-desc {
   overflow: hidden;
   padding-left: 17px;
@@ -817,11 +808,6 @@ button:disabled {
   font-size: 1.375rem;
   font-weight: 600;
   letter-spacing: -0.02em;
-}
-
-.detail-conflict {
-  margin-left: 12px;
-  vertical-align: middle;
 }
 
 .detail-desc {
@@ -1949,4 +1935,88 @@ button:disabled {
   align-items: center;
   gap: 6px;
   color: var(--text);
+}
+
+.conflict-note {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding-left: 17px;
+  font-size: 0.75rem;
+}
+
+.detail-body .conflict-note {
+  margin: 0 0 10px;
+  padding-left: 0;
+}
+
+.conflict-note-label {
+  color: var(--red-text-soft);
+}
+
+.conflict-note.installed .conflict-note-label {
+  color: var(--muted);
+}
+
+.conflict-peer {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.conflict-peer .dot {
+  margin-right: 5px;
+}
+
+.conflict-peer-installed {
+  margin-left: 6px;
+  color: var(--text);
+  font-size: 0.6875rem;
+}
+
+.install-glyph .fill {
+  fill: var(--green);
+}
+
+.install-glyph .tick {
+  fill: none;
+  stroke: var(--bg);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.install-glyph .ring {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1.5;
+}
+
+.install-glyph .half {
+  fill: var(--amber);
+}
+
+.install-glyph-none .ring {
+  stroke: var(--line-2);
+}
+
+.install-glyph .dashed {
+  stroke-dasharray: 2.5 2.5;
+}
+
+.update-icon .ring {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1.5;
+}
+
+.update-icon .arrow {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }

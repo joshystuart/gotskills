@@ -3,6 +3,7 @@ import type {
   InstallResult,
   InstallTargetId,
   InstallTargetStatus,
+  RegistryRecord,
   SkillSummary,
 } from '../../shared/ipc'
 import { shortSha } from '../../shared/shortSha'
@@ -15,6 +16,7 @@ import {
   targetState,
   targetStateLabel,
 } from './cataloguePresentation'
+import { ConflictNote } from './ConflictNote'
 
 interface InstallActions {
   visible: boolean
@@ -37,6 +39,8 @@ interface RepairRemove {
 
 interface SkillDetailPanelProps {
   skill: SkillSummary
+  conflictPeers: SkillSummary[]
+  registriesById: Map<string, RegistryRecord>
   targets: InstallTargetStatus[]
   installedOnly: boolean
   installActions: InstallActions
@@ -52,6 +56,8 @@ interface SkillDetailPanelProps {
 
 export function SkillDetailPanel({
   skill,
+  conflictPeers,
+  registriesById,
   targets,
   installedOnly,
   installActions,
@@ -154,14 +160,8 @@ export function SkillDetailPanel({
                 ✕
               </button>
             </div>
-            <h1 className="detail-title">
-              {skill.name}
-              {skill.conflict ? (
-                <span className="skill-conflict detail-conflict" title="Skill Conflict">
-                  Conflict
-                </span>
-              ) : null}
-            </h1>
+            <h1 className="detail-title">{skill.name}</h1>
+            <ConflictNote skill={skill} peers={conflictPeers} registriesById={registriesById} />
             <p className="detail-desc">{skill.description}</p>
             <dl className="detail-chips" aria-label="Skill identity">
               <div className="detail-chip">

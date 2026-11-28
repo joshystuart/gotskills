@@ -596,7 +596,9 @@ describe('App shell', () => {
     expect(screen.getByText('Gamma')).toBeInTheDocument()
     expect(screen.getByText('Installed in Claude Code')).toBeInTheDocument()
     expect(
-      screen.getByText('Installed in Claude Code. Update ready in Claude Code')
+      screen.getByText('Installed in Claude Code. Update ready in Claude Code', {
+        selector: '.sr-only',
+      })
     ).toBeInTheDocument()
 
     await act(async () => {
@@ -1421,6 +1423,14 @@ describe('Sidebar Registries', () => {
   })
 })
 
+function installLevelOf(row: HTMLElement): string | null {
+  return row.querySelector('[data-install-level]')?.getAttribute('data-install-level') ?? null
+}
+
+function updateIconOf(row: HTMLElement): Element | null {
+  return row.querySelector('[data-update-ready]')
+}
+
 describe('Catalogue table', () => {
   it('has one Installed column header and no per-target headers', async () => {
     const skills = [skill({ id: 'alpha', name: 'Alpha', description: 'First skill' })]
@@ -1442,7 +1452,7 @@ describe('Catalogue table', () => {
     ])
   })
 
-  it('counts the visible targets that have the skill and names them on hover', async () => {
+  it('shows the install level of the visible targets and names them on hover', async () => {
     const skills = [
       skill({
         id: 'alpha',
@@ -1467,7 +1477,7 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
     const row = screen.getByRole('option')
 
-    expect(within(row).getByText('2')).toBeInTheDocument()
+    expect(installLevelOf(row)).toBe('partial')
     expect(within(row).getByRole('tooltip', { hidden: true })).toHaveTextContent(
       'Claude Code, Cline, Codex, Cursor, Zed'
     )
@@ -1478,7 +1488,7 @@ describe('Catalogue table', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows a dash for a skill installed nowhere and keeps an update visible on its row', async () => {
+  it('shows an empty glyph for a skill installed nowhere and an update icon on its row', async () => {
     const skills = [
       skill({
         id: 'alpha',
@@ -1503,12 +1513,17 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
     const [alpha, beta] = screen.getAllByRole('option')
 
-    expect(within(alpha).getByText('—')).toBeInTheDocument()
+    expect(installLevelOf(alpha)).toBe('none')
     expect(within(alpha).getByText('Not installed')).toBeInTheDocument()
-    expect(within(beta).getByText('2')).toBeInTheDocument()
-    expect(within(beta).getByText('Update')).toBeInTheDocument()
+    expect(within(alpha).queryByText('—')).not.toBeInTheDocument()
+    expect(updateIconOf(alpha)).toBeNull()
+    expect(installLevelOf(beta)).toBeNull()
+    expect(updateIconOf(beta)).not.toBeNull()
+    expect(within(beta).queryByText('Update')).not.toBeInTheDocument()
     expect(
-      within(beta).getByText('Installed in Claude Code, Cursor. Update ready in Cursor')
+      within(beta).getByText('Installed in Claude Code, Cursor. Update ready in Cursor', {
+        selector: '.sr-only',
+      })
     ).toBeInTheDocument()
   })
 
@@ -1528,7 +1543,7 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
     const row = screen.getByRole('option')
 
-    expect(within(row).queryByText('—')).not.toBeInTheDocument()
+    expect(installLevelOf(row)).toBe('none')
     expect(within(row).queryByText('Not installed')).not.toBeInTheDocument()
     expect(within(row).getByText('External')).toBeInTheDocument()
     expect(
@@ -1539,7 +1554,7 @@ describe('Catalogue table', () => {
     )
   })
 
-  it('shows the install count with External, and Update over External', async () => {
+  it('shows the install level with External, and the update icon over External', async () => {
     const skills = [
       skill({
         id: 'alpha',
@@ -1564,15 +1579,15 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
     const [alpha, beta] = screen.getAllByRole('option')
 
-    expect(within(alpha).getByText('1')).toBeInTheDocument()
+    expect(installLevelOf(alpha)).toBe('partial')
     expect(within(alpha).getByText('External')).toBeInTheDocument()
     expect(
       within(alpha).getByText('Installed in Claude Code. External in Cursor', {
         selector: '.sr-only',
       })
     ).toBeInTheDocument()
-    expect(within(beta).getByText('1')).toBeInTheDocument()
-    expect(within(beta).getByText('Update')).toBeInTheDocument()
+    expect(installLevelOf(beta)).toBeNull()
+    expect(updateIconOf(beta)).not.toBeNull()
     expect(within(beta).queryByText('External')).not.toBeInTheDocument()
     const spoken = 'Installed in Claude Code. Update ready in Claude Code. External in Cursor'
     expect(within(beta).getByText(spoken, { selector: '.sr-only' })).toBeInTheDocument()
@@ -1619,7 +1634,7 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
     const row = screen.getByRole('option')
 
-    expect(within(row).getByText('2')).toBeInTheDocument()
+    expect(installLevelOf(row)).toBe('full')
     expect(within(row).getByText('Removed')).toBeInTheDocument()
     expect(within(row).getByText('×')).toBeInTheDocument()
     expect(
@@ -1644,7 +1659,7 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
     const row = screen.getByRole('option')
 
-    expect(within(row).getByText('1')).toBeInTheDocument()
+    expect(installLevelOf(row)).toBe('partial')
     expect(within(row).getByText('Orphaned')).toBeInTheDocument()
     expect(within(row).getByText('⊘')).toBeInTheDocument()
     expect(
@@ -1669,7 +1684,7 @@ describe('Catalogue table', () => {
     const row = screen.getByRole('option')
 
     expect(within(row).getByText('Repair')).toBeInTheDocument()
-    expect(within(row).queryByText('Update')).not.toBeInTheDocument()
+    expect(updateIconOf(row)).toBeNull()
     expect(
       within(row).getByText('Installed in Claude Code, Cursor. Needs repair in Cursor')
     ).toBeInTheDocument()
@@ -1683,7 +1698,7 @@ describe('Catalogue table', () => {
     expect(isInaccessible(document.querySelector('.catalogue-head')!)).toBe(true)
   })
 
-  it('counts and lists only the visible targets from detection results', async () => {
+  it('judges and lists only the visible targets from detection results', async () => {
     const hidden: InstallTargetStatus = {
       id: '~/.codeium/windsurf/skills',
       label: 'Windsurf',
@@ -1715,7 +1730,7 @@ describe('Catalogue table', () => {
     await screen.findByText('Alpha')
 
     const row = screen.getByRole('option')
-    expect(within(row).getByText('1')).toBeInTheDocument()
+    expect(installLevelOf(row)).toBe('partial')
     expect(within(row).getByRole('tooltip', { hidden: true })).toHaveTextContent(/^Claude Code$/)
 
     fireEvent.click(screen.getByText('Alpha'))
@@ -1822,7 +1837,7 @@ describe('Catalogue table', () => {
     render(<App api={api} />)
     fireEvent.click(await screen.findByText('Alpha'))
 
-    expect(within(screen.getByRole('option')).getByText('Other registry')).toBeInTheDocument()
+    expect(within(screen.getByRole('option')).queryByText('Other registry')).not.toBeInTheDocument()
     const onThisMac = await screen.findByRole('region', { name: 'On this Mac' })
     expect(within(onThisMac).getByText('Held by another registry')).toBeInTheDocument()
     expect(
@@ -1995,15 +2010,14 @@ describe('Catalogue table', () => {
   })
 
   it.each([
-    ['installed', '2'],
-    ['update-available', '2'],
-    ['needs-repair', '2'],
-    ['removed-from-registry', '2'],
-    ['external', 'External'],
-    ['orphaned', '—'],
-    ['other-registry', 'Other registry'],
-    ['not-installed', '—'],
-  ] as const)('shows %s on both targets as %s', async (state, shown) => {
+    ['installed', 'full'],
+    ['needs-repair', 'full'],
+    ['removed-from-registry', 'full'],
+    ['external', 'none'],
+    ['orphaned', 'none'],
+    ['other-registry', 'none'],
+    ['not-installed', 'none'],
+  ] as const)('shows %s on both targets as the %s glyph', async (state, level) => {
     const skills = [
       skill({
         id: 'alpha',
@@ -2018,7 +2032,49 @@ describe('Catalogue table', () => {
     render(<App api={fakeApi(syncStatus(), skills)} />)
     await screen.findByText('Alpha')
 
-    expect(within(screen.getByRole('option')).getByText(shown)).toBeInTheDocument()
+    expect(installLevelOf(screen.getByRole('option'))).toBe(level)
+  })
+
+  it('shows the update icon in place of the install glyph', async () => {
+    const skills = [
+      skill({
+        id: 'alpha',
+        name: 'Alpha',
+        description: 'First skill',
+        perTarget: [
+          { target: '~/.claude/skills', state: 'update-available' },
+          { target: '~/.agents/skills', state: 'update-available' },
+        ],
+      }),
+    ]
+    render(<App api={fakeApi(syncStatus(), skills)} />)
+    await screen.findByText('Alpha')
+    const row = screen.getByRole('option')
+
+    expect(updateIconOf(row)).not.toBeNull()
+    expect(installLevelOf(row)).toBeNull()
+  })
+
+  it('never shows Other registry as text on a row', async () => {
+    const skills = [
+      skill({
+        id: 'alpha',
+        name: 'Alpha',
+        description: 'First skill',
+        perTarget: [
+          { target: '~/.claude/skills', state: 'other-registry' },
+          { target: '~/.agents/skills', state: 'not-installed' },
+        ],
+      }),
+    ]
+    render(<App api={fakeApi(syncStatus(), skills)} />)
+    await screen.findByText('Alpha')
+    const row = screen.getByRole('option')
+
+    expect(within(row).queryByText('Other registry')).not.toBeInTheDocument()
+    expect(
+      within(row).getByText('Held by another registry in Claude Code', { selector: '.sr-only' })
+    ).toBeInTheDocument()
   })
 
   it('treats a target with no reported state as not installed', async () => {
@@ -2033,7 +2089,7 @@ describe('Catalogue table', () => {
     render(<App api={fakeApi(syncStatus(), skills)} />)
     await screen.findByText('Alpha')
 
-    expect(within(screen.getByRole('option')).getByText('1')).toBeInTheDocument()
+    expect(installLevelOf(screen.getByRole('option'))).toBe('partial')
   })
 
   it('has no Revision column', async () => {
@@ -3021,7 +3077,7 @@ describe('Catalogue provenance and conflict', () => {
     expect(screen.getAllByTitle('Skill Conflict').length).toBeGreaterThan(0)
   })
 
-  it('names the registry as visible text on each conflict row, and not on other rows', async () => {
+  it('names the other registries on each conflict row, and nothing on other rows', async () => {
     const skills = [
       skill({
         registryId: 'r1',
@@ -3055,11 +3111,94 @@ describe('Catalogue provenance and conflict', () => {
     const rows = within(screen.getByRole('region', { name: 'Catalogue' })).getAllByRole('option')
     const rowFor = (description: string): HTMLElement =>
       rows.find((row) => within(row).queryByText(description) !== null)!
-    expect(within(rowFor('from one')).getByText('org/one')).toBeVisible()
-    expect(within(rowFor('from one')).queryByText('org/two')).not.toBeInTheDocument()
-    expect(within(rowFor('from two')).getByText('org/two')).toBeVisible()
-    expect(within(rowFor('from two')).queryByText('org/one')).not.toBeInTheDocument()
-    expect(within(rowFor('only here')).queryByText('org/three')).not.toBeInTheDocument()
+    expect(within(rowFor('from one')).getByText('org/two')).toBeVisible()
+    expect(within(rowFor('from one')).queryByText('org/one')).not.toBeInTheDocument()
+    expect(within(rowFor('from two')).getByText('org/one')).toBeVisible()
+    expect(within(rowFor('from two')).queryByText('org/two')).not.toBeInTheDocument()
+    expect(within(rowFor('only here')).queryByText('Also supplied by')).not.toBeInTheDocument()
+  })
+
+  it('flags only the conflict entry that is not installed and tags the one that is', async () => {
+    const skills = [
+      skill({
+        registryId: 'r1',
+        id: 'r1/dup',
+        folderName: 'dup',
+        name: 'Duplicate',
+        description: 'from one',
+        registryLabel: 'org/one',
+        conflict: true,
+        perTarget: [
+          { target: '~/.claude/skills', state: 'installed' },
+          { target: '~/.agents/skills', state: 'installed' },
+        ],
+      }),
+      skill({
+        registryId: 'r2',
+        id: 'r2/dup',
+        folderName: 'dup',
+        name: 'Duplicate',
+        description: 'from two',
+        registryLabel: 'org/two',
+        conflict: true,
+        perTarget: [
+          { target: '~/.claude/skills', state: 'other-registry' },
+          { target: '~/.agents/skills', state: 'other-registry' },
+        ],
+      }),
+    ]
+    render(<App api={fakeApi(syncStatus(), skills)} />)
+    await screen.findAllByText('Duplicate')
+    const rows = within(screen.getByRole('region', { name: 'Catalogue' })).getAllByRole('option')
+    const rowFor = (description: string): HTMLElement =>
+      rows.find((row) => within(row).queryByText(description) !== null)!
+    const installed = rowFor('from one')
+    const other = rowFor('from two')
+
+    expect(within(installed).queryByTitle('Skill Conflict')).not.toBeInTheDocument()
+    expect(within(installed).queryByText('✓ installed')).not.toBeInTheDocument()
+    expect(within(installed).getByText('org/two')).toBeVisible()
+    expect(within(other).getByTitle('Skill Conflict')).toBeInTheDocument()
+    expect(within(other).getByText('✓ installed')).toBeInTheDocument()
+    expect(within(other).queryByText('Other registry')).not.toBeInTheDocument()
+  })
+
+  it('leaves a disabled registry out of the registries a conflict names', async () => {
+    const skills = [
+      skill({
+        registryId: 'r1',
+        id: 'r1/dup',
+        folderName: 'dup',
+        name: 'Duplicate',
+        description: 'from one',
+        registryLabel: 'org/one',
+        conflict: true,
+      }),
+      skill({
+        registryId: 'r2',
+        id: 'r2/dup',
+        folderName: 'dup',
+        name: 'Duplicate',
+        description: 'from two',
+        registryLabel: 'org/two',
+        conflict: true,
+      }),
+    ]
+    render(
+      <App
+        api={fakeApi(syncStatus(), skills, {
+          listRegistries: vi
+            .fn()
+            .mockResolvedValue([
+              registryRecord({ id: 'r1' }),
+              registryRecord({ id: 'r2', enabled: false }),
+            ]),
+        })}
+      />
+    )
+    await screen.findAllByText('Duplicate')
+
+    expect(screen.queryByText('org/two')).not.toBeInTheDocument()
   })
 
   it('gates install of a stale skill behind acknowledgement', async () => {

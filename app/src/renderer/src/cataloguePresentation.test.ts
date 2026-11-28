@@ -366,12 +366,12 @@ describe('rowAttention', () => {
     expect(attention?.targets).toEqual([JUNIE, PI])
   })
 
-  it("labels targets holding another registry's install as Other registry", () => {
+  it("marks targets holding another registry's install without showing cell text", () => {
     const held = skill({ perTarget: [{ target: JUNIE.id, state: 'other-registry' }] })
 
     const attention = rowAttention(held, [CLAUDE, JUNIE])
 
-    expect(attention?.label).toMatchObject({ tone: 'quiet', cellText: 'Other registry' })
+    expect(attention?.label).toMatchObject({ tone: 'quiet', cellText: null })
     expect(attention?.targets).toEqual([JUNIE])
   })
 
@@ -379,7 +379,7 @@ describe('rowAttention', () => {
     ['needs-repair', false, 'Repair'],
     ['removed-from-registry', false, 'Removed'],
     ['installed', true, 'Orphaned'],
-    ['update-available', false, 'Update'],
+    ['update-available', false, null],
   ] as const)('ranks a %s install above a collision', (state, orphaned, cellText) => {
     for (const collision of ['external', 'other-registry'] as const) {
       const both = skill({

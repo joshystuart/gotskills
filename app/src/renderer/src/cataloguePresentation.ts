@@ -294,22 +294,24 @@ export interface AttentionLabel {
   tone: 'warn' | 'bad' | 'quiet'
   glyph: string
   text: string
-  cellText: string
+  /** Text the Installed column shows; null when the row shows an icon or nothing instead. */
+  cellText: string | null
 }
 
 const ATTENTION_LABELS: [ReconcileState, AttentionLabel][] = [
   ['needs-repair', { tone: 'bad', glyph: '!', text: 'Needs repair', cellText: 'Repair' }],
   ['removed-from-registry', { tone: 'bad', glyph: '×', text: 'Removed', cellText: 'Removed' }],
   ['orphaned', { tone: 'quiet', glyph: '⊘', text: 'Orphaned', cellText: 'Orphaned' }],
-  ['update-available', { tone: 'warn', glyph: '↑', text: 'Update ready', cellText: 'Update' }],
+  ['update-available', { tone: 'warn', glyph: '↑', text: 'Update ready', cellText: null }],
   ['external', { tone: 'quiet', glyph: '·', text: 'External', cellText: 'External' }],
   [
     'other-registry',
-    { tone: 'quiet', glyph: '·', text: 'Held by another registry', cellText: 'Other registry' },
+    { tone: 'quiet', glyph: '·', text: 'Held by another registry', cellText: null },
   ],
 ]
 
 export interface RowAttention {
+  state: ReconcileState
   label: AttentionLabel
   targets: InstallTargetStatus[]
   /** True when the targets hold a skill Got Skills didn't install there (an Installation Collision). */
@@ -337,7 +339,7 @@ export function rowAttention(
   for (const [state, label] of ATTENTION_LABELS) {
     const held = targets.filter((target) => holdsState(skill, target.id, state))
     if (held.length > 0) {
-      return { label, targets: held, collision: COLLISION_STATES.includes(state) }
+      return { state, label, targets: held, collision: COLLISION_STATES.includes(state) }
     }
   }
   return null
@@ -352,6 +354,42 @@ export function targetsWithSkill(
   targets: InstallTargetStatus[]
 ): InstallTargetStatus[] {
   return targets.filter((target) => INSTALLED_LIKE.includes(targetState(skill, target.id)))
+}
+
+export type InstallLevel = 'none' | 'partial' | 'full'
+
+/** Whether the Skill is installed in none, some or all of the visible targets. */
+export function installLevel(skill: SkillSummary, targets: InstallTargetStatus[]): InstallLevel {
+  const installed = targetsWithSkill(skill, targets).length
+  if (installed === 0) return 'none'
+  return installed === targets.length ? 'full' : 'partial'
+}
+
+/** The Registry Colour of the Registry that supplies a Skill. */
+export function skillRegistryColour(
+  skill: SkillSummary,
+  registriesById: Map<string, RegistryRecord>
+): string {
+  return registryDotColour(
+    registriesById.get(skill.registryId) ?? { id: skill.registryId, enabled: true, colour: null }
+  )
+}
+
+/** The other enabled Registries' entries for the same Skill Conflict, empty when there is none. */
+export function conflictPeers(
+  skill: SkillSummary,
+  skills: SkillSummary[],
+  registriesById: Map<string, RegistryRecord>
+): SkillSummary[] {
+  if (!skill.conflict) return []
+  return skills.filter(
+    (other) =>
+      other.folderName === skill.folderName &&
+      other.registryId !== skill.registryId &&
+      !other.orphaned &&
+      !other.softDeleted &&
+      registriesById.get(other.registryId)?.enabled !== false
+  )
 }
 
 export function hasUpdate(skill: SkillSummary): boolean {
