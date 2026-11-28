@@ -113,6 +113,23 @@ describe('fake backend on the empty seed', () => {
     expect(await api.listRegistries()).toEqual([])
   })
 
+  it('canonicalises URLs as the app does: SCP-style GitHub URLs reach the same remote', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+
+    const added = await api.addRegistry({ url: 'git@github.com:acme/skills.git' })
+
+    expect(added.id).toBe(ACME_SKILLS_REGISTRY_ID)
+    expect(added.automaticName).toBe('acme/skills')
+  })
+
+  it('rejects a URL with embedded credentials without echoing them', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+
+    await expect(
+      api.addRegistry({ url: 'https://dana:secret@github.com/acme/skills' })
+    ).rejects.toThrow('Registry URL must not contain embedded credentials')
+  })
+
   it('keeps an installed skill as an orphaned installation after its registry is removed', async () => {
     const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
     await api.addRegistry({ url: 'https://github.com/acme/skills' })

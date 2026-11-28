@@ -155,7 +155,6 @@ export function SkillDetailPanel({
               <button
                 type="button"
                 className="detail-close"
-                data-testid={testIds.closeButton}
                 aria-label="Close skill detail"
                 onClick={onClose}
               >

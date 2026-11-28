@@ -48,7 +48,7 @@ describe('component models', () => {
 
     expect(calls).toEqual([
       ['rightClick', 'sidebar-registry-acme'],
-      ['waitFor', 'native-registry-menu'],
+      ['waitFor', 'native-stand-ins-registry-menu'],
     ])
   })
 
@@ -57,14 +57,15 @@ describe('component models', () => {
 
     await createModels(driver).registryMenu.choose('show-settings')
 
-    expect(calls).toEqual([['click', 'native-registry-menu-show-settings']])
+    expect(calls).toEqual([['click', 'native-stand-ins-registry-menu-show-settings']])
   })
 
   it('settings adds a Git registry through the add menu and the inline row', async () => {
     const { driver, calls } = recordingDriver()
     const { settings } = createModels(driver)
 
-    await settings.startGitRegistry()
+    await settings.openAddRegistryMenu()
+    await settings.chooseGitRepository()
     await settings.typeRegistryUrl('https://github.com/acme/skills')
     await settings.confirmAddRegistry()
 
@@ -73,6 +74,7 @@ describe('component models', () => {
       ['click', 'add-registry-row-git'],
       ['type', 'add-registry-row-url', 'https://github.com/acme/skills'],
       ['click', 'add-registry-row-submit'],
+      ['waitForHidden', 'add-registry-row-url'],
     ])
   })
 
@@ -86,7 +88,8 @@ describe('component models', () => {
 
     expect(calls).toEqual([
       ['click', 'settings-view-registry-colour-acme'],
-      ['click', 'native-colour-7c3aed'],
+      ['click', 'native-stand-ins-colour-7c3aed'],
+      ['waitForHidden', 'native-stand-ins-colour-panel'],
     ])
   })
 

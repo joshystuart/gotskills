@@ -1,4 +1,5 @@
 import type { Locator, Page } from 'playwright'
+import type { RecordMode } from './args.ts'
 import { createBeatRecorder, type SaveBeat } from './beats.ts'
 import { easedPath, type Point } from './motion.ts'
 
@@ -17,7 +18,7 @@ export interface Pacing {
 }
 
 /** Pacing for a recording a viewer can follow. */
-export const PACED: Pacing = {
+const PACED: Pacing = {
   moveMs: 650,
   typeDelayMs: 70,
   beatMs: 450,
@@ -26,13 +27,16 @@ export const PACED: Pacing = {
 }
 
 /** No pacing at all, to check that a scenario still works. */
-export const FAST: Pacing = { moveMs: 0, typeDelayMs: 0, beatMs: 0, captionMs: 0, pauses: false }
+const FAST: Pacing = { moveMs: 0, typeDelayMs: 0, beatMs: 0, captionMs: 0, pauses: false }
 
 /**
  * Freezing beats: no cursor travel or typing delay, but the scenario's pauses still run, so a
  * beat taken after a pause shows the UI after it has caught up.
  */
-export const BEATS: Pacing = { ...FAST, pauses: true }
+const BEATS: Pacing = { ...FAST, pauses: true }
+
+/** The pacing for each way of running a scenario. */
+export const PACING: Record<RecordMode, Pacing> = { paced: PACED, fast: FAST, beats: BEATS }
 
 const FRAME_MS = 16
 

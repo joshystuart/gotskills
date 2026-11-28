@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
+import { CHROME_MISSING, findChrome } from '../../scripts/findChrome.mjs'
 import { sidebarTestIds } from '../../src/renderer/src/Sidebar.testIds.ts'
 import { seeds, type SeedName } from '../../src/renderer/src/demo/seeds.ts'
 import { installOverlays } from './overlays.ts'
@@ -11,9 +11,7 @@ export const DEMO_DATE = new Date('2026-11-28T09:41:00Z')
 /** Thrown when Playwright's Chromium isn't installed. */
 export class ChromiumMissingError extends Error {
   constructor() {
-    super(
-      'Chromium for Playwright is not installed. Run this in app/:\n  npx playwright install chromium'
-    )
+    super(CHROME_MISSING)
     this.name = 'ChromiumMissingError'
   }
 }
@@ -41,9 +39,10 @@ export async function openDemoPage({
   seed,
   videoDir,
 }: OpenDemoPageOptions): Promise<DemoPage> {
-  if (!existsSync(chromium.executablePath())) throw new ChromiumMissingError()
+  const executablePath = findChrome(chromium)
+  if (!executablePath) throw new ChromiumMissingError()
   const size = mainWindowSize()
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({ executablePath })
   const context = await browser.newContext({
     viewport: size,
     colorScheme: colorSchemeFor(seeds[seed]),

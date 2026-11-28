@@ -23,6 +23,8 @@ import {
   type Unsubscribe,
   type UpdateRegistryRequest,
 } from '../../../shared/ipc'
+import { canonicalizeRegistryUrl } from '../../../shared/registryUrl'
+import { shortSha } from '../../../shared/shortSha'
 import type { FakeRemote, FakeSkill, Seed } from './seeds'
 
 /** The parts of the app that open native UI; demo mode supplies HTML stand-ins. */
@@ -87,35 +89,24 @@ interface Canonical {
   githubRepo: string | null
 }
 
-const GITHUB_URL =
-  /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|git@github\.com:)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i
-
+/**
+ * The app's own URL rules (`canonicalizeRegistryUrl`), with a local path's `~` expanded to the
+ * seed's home and trailing slashes dropped, as the backend does for folders.
+ */
 function canonicalize(input: string, home: string): Canonical {
-  const trimmed = input.trim()
-  if (trimmed === '') throw new Error('Enter a registry URL or folder.')
-  if (trimmed.startsWith('/') || trimmed === '~' || trimmed.startsWith('~/')) {
+  const canonical = canonicalizeRegistryUrl(input)
+  if (canonical.source === 'local') {
+    const trimmed = input.trim()
     const path = trimmed.startsWith('~') ? `${home}${trimmed.slice(1)}` : trimmed
     const url = path.replace(/\/+$/, '')
     return { source: 'local', url, key: `local:${url}`, githubOwner: null, githubRepo: null }
   }
-  const github = GITHUB_URL.exec(trimmed)
-  if (github) {
-    const [, owner, repo] = github
-    return {
-      source: 'git',
-      url: `https://github.com/${owner}/${repo}`,
-      key: `github:${owner.toLowerCase()}/${repo.toLowerCase()}`,
-      githubOwner: owner,
-      githubRepo: repo,
-    }
-  }
-  const url = trimmed.replace(/\/+$/, '').replace(/\.git$/, '')
   return {
     source: 'git',
-    url,
-    key: `git:${url.toLowerCase()}`,
-    githubOwner: null,
-    githubRepo: null,
+    url: canonical.url,
+    key: canonical.canonicalKey,
+    githubOwner: canonical.githubOwner,
+    githubRepo: canonical.githubRepo,
   }
 }
 
@@ -134,10 +125,6 @@ function automaticName(registry: FakeRegistry, home: string): string {
   } catch {
     return registry.url
   }
-}
-
-function shortSha(sha: string): string {
-  return sha.slice(0, 7)
 }
 
 function aggregate(registries: RegistrySyncStatus[]): SyncStatus {

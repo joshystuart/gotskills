@@ -199,7 +199,7 @@
         <div class="win">
           <div class="app">
             <iframe data-beat="url-typed" src="beats/url-typed.html"></iframe>
-            <iframe data-beat="syncing" src="beats/syncing.html"></iframe>
+            <iframe data-beat="catalogue-filled" src="beats/catalogue-filled.html"></iframe>
             <iframe data-beat="registry-added" src="beats/registry-added.html"></iframe>
             <iframe data-beat="menu-open" src="beats/menu-open.html"></iframe>
             <iframe data-beat="name-typed" src="beats/name-typed.html"></iframe>
@@ -250,22 +250,24 @@
       const settingsRow = 'li[data-testid^="settings-view-registry-"]'
       const urlInput = 'url-typed >> [data-testid="add-registry-row-url"]'
       const addButton = 'url-typed >> [data-testid="add-registry-row-submit"]'
-      const menu = 'menu-open >> [data-testid="native-registry-menu"]'
-      const rename = 'menu-open >> [data-testid="native-registry-menu-rename"]'
+      const menu = 'menu-open >> [data-testid="native-stand-ins-registry-menu"]'
+      const rename = 'menu-open >> [data-testid="native-stand-ins-registry-menu-rename"]'
       const nameInput = 'name-typed >> [data-testid="sidebar-rename-input"]'
       const colourDot = 'colour-panel >> [data-testid^="settings-view-registry-colour-"]'
-      const panel = 'colour-panel >> [data-testid="native-colour-panel"]'
-      const purple = 'colour-panel >> [data-testid="native-colour-7c3aed"]'
+      const panel = 'colour-panel >> [data-testid="native-stand-ins-colour-panel"]'
+      const purple = 'colour-panel >> [data-testid="native-stand-ins-colour-7c3aed"]'
       const install = 'skill-open >> [data-testid="skill-detail-panel-main-action"]'
       const installedRows = 'installed >> section[aria-label="On this Mac"]'
       const catalogueRow = 'installed >> [data-testid$="/code-review"]'
+      const catalogue = 'catalogue-filled >> section[aria-label="Catalogue"]'
+      const acmeSkills = 'catalogue-filled >> [data-testid^="catalogue-list-skill-"]'
 
       window.setup = () => {
         Kit.fitWindow()
         Kit.beats([
           ['url-typed', 0],
-          ['syncing', 2.9],
-          ['registry-added', 4.1, 0.25],
+          ['registry-added', 2.9, 0.25],
+          ['catalogue-filled', 4.6, 0.3],
           ['menu-open', 7.3],
           ['name-typed', 8.3],
           ['renamed', 9.7],
@@ -280,8 +282,9 @@
           ['#cap3', 14.8, 20.3],
         ])
         Kit.press(addButton, 2.7)
-        Kit.glow(`registry-added >> ${sidebarRow}`, 4.5, 1.6)
-        Kit.glow(`registry-added >> ${settingsRow}`, 4.7, 1.6)
+        Kit.glow(`registry-added >> ${sidebarRow}`, 3.2, 1.6)
+        Kit.glow(`registry-added >> ${settingsRow}`, 3.3, 1.4)
+        Kit.stagger(acmeSkills, 4.8, 0.07, 'rise', { y: 16 })
         Kit.pop(menu, 7.3, { origin: 'top left', from: 0.85 })
         Kit.glow(`renamed >> ${sidebarRow}`, 9.9, 1.4)
         Kit.pop(panel, 11.5, { origin: 'bottom left', from: 0.85 })
@@ -301,8 +304,10 @@
           Kit.camera([
             { t: 0, on: urlInput, s: 1.55 },
             { t: 2.4, on: urlInput, s: 1.55 },
-            { t: 3.9, on: 'full' },
-            { t: 6.4, on: 'full' },
+            { t: 3.6, on: 'full' },
+            { t: 4.6, on: 'full' },
+            { t: 5.4, on: catalogue, s: 1.3 },
+            { t: 6.5, on: catalogue, s: 1.3 },
             { t: 7.1, on: `menu-open >> ${sidebarRow}`, s: 1.75, dx: 160, dy: 90 },
             { t: 10.6, on: `menu-open >> ${sidebarRow}`, s: 1.75, dx: 160, dy: 90 },
             { t: 11.3, on: colourDot, s: 1.6, dx: 160 },
@@ -320,8 +325,8 @@
             { t: 1.6, at: [900, 640] },
             { t: 2.6, at: addButton, click: true },
             { t: 3.6, at: addButton },
-            { t: 6.6, at: `registry-added >> ${sidebarRow}` },
-            { t: 7.2, at: `registry-added >> ${sidebarRow}`, click: true },
+            { t: 6.6, at: `catalogue-filled >> ${sidebarRow}` },
+            { t: 7.2, at: `catalogue-filled >> ${sidebarRow}`, click: true },
             { t: 8.0, at: rename, click: true },
             { t: 9.0, at: nameInput },
             { t: 9.5, at: nameInput },

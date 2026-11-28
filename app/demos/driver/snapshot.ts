@@ -202,16 +202,15 @@ export async function saveBeat(
 
 /**
  * Save beats of `page` under `dir` the way a launch video needs them: without the driver's
- * cursor and caption, with the pointer parked outside the app so no hover state is frozen in,
+ * cursor and caption, with the pointer parked outside the window so no hover state is frozen in,
  * and with a screenshot of each in `<dir>/shots`.
  */
 export function beatSaver(page: Page, dir: string): SaveBeat {
   const shots = path.join(dir, 'shots')
   mkdirSync(shots, { recursive: true })
   return async (name) => {
-    const size = page.viewportSize() ?? { width: 1180, height: 760 }
     await page.evaluate(() => window.__demoOverlay?.setVisible(false))
-    await page.mouse.move(size.width - 1, size.height - 1)
+    await page.mouse.move(-10, -10)
     await page.waitForTimeout(250)
     await saveBeat(page, dir, name)
     await page.screenshot({ path: path.join(shots, `${name}.png`) })

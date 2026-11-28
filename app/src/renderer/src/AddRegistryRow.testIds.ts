@@ -5,5 +5,4 @@ export const addRegistryRowTestIds = {
   folderOption: 'add-registry-row-folder',
   urlInput: 'add-registry-row-url',
   submitButton: 'add-registry-row-submit',
-  cancelButton: 'add-registry-row-cancel',
 } as const

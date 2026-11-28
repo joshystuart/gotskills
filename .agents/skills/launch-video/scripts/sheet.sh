@@ -3,7 +3,7 @@ set -euo pipefail
 slug=${1:?usage: sheet.sh <slug> <seconds,...>}
 times=${2:?give comma-separated video seconds, e.g. 1,4.5,9}
 here=$(cd "$(dirname "$0")" && pwd)
-command -v ffmpeg >/dev/null || { echo "ffmpeg is not on PATH. Install ffmpeg (brew install ffmpeg)." >&2; exit 1; }
+command -v ffmpeg >/dev/null || { echo "ffmpeg is not on PATH. Install ffmpeg: brew install ffmpeg on macOS, or your package manager's ffmpeg on Linux." >&2; exit 1; }
 dir=$(node "$here/workdir.mjs" assemble "$slug")
 out=${3:-$dir/sheet.png}
 rm -rf "$dir/probe"

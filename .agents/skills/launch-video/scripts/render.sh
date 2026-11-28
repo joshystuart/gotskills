@@ -4,7 +4,7 @@ slug=${1:?usage: render.sh <slug> [name]}
 name=${2:-got-skills-$slug}
 here=$(cd "$(dirname "$0")" && pwd)
 for tool in ffmpeg ffprobe; do
-  command -v "$tool" >/dev/null || { echo "$tool is not on PATH. Install ffmpeg (brew install ffmpeg)." >&2; exit 1; }
+  command -v "$tool" >/dev/null || { echo "$tool is not on PATH. Install ffmpeg: brew install ffmpeg on macOS, or your package manager's ffmpeg on Linux." >&2; exit 1; }
 done
 dir=$(node "$here/workdir.mjs" assemble "$slug")
 frames=$(mktemp -d "$dir/frames.XXXXXX")

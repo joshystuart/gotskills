@@ -143,12 +143,7 @@ export function AddRegistryRow({ form }: { form: AddRegistryForm }): JSX.Element
             autoFocus
           />
         )}
-        <button
-          type="button"
-          className="secondary"
-          data-testid={testIds.cancelButton}
-          onClick={form.onCancel}
-        >
+        <button type="button" className="secondary" onClick={form.onCancel}>
           Cancel
         </button>
         <button

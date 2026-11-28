@@ -385,17 +385,18 @@ window.Kit = (() => {
     const meta = first?.contentDocument.querySelector('meta[name="kit-viewport"]')
     const [w, h] = (meta?.content ?? '1180x760').split('x').map(Number)
     const s = Math.min(width / w, height / h)
+    const y = top + (height - h * s) / 2
     const win = document.querySelector('.win')
     const app = document.querySelector('.app')
     Object.assign(win.style, {
       left: `${left + (width - w * s) / 2}px`,
-      top: `${top}px`,
+      top: `${y}px`,
       width: `${w * s}px`,
       height: `${h * s}px`,
     })
     Object.assign(app.style, { width: `${w}px`, height: `${h}px`, transform: `scale(${s})` })
     for (const f of frames()) Object.assign(f.style, { width: `${w}px`, height: `${h}px` })
-    return { left: left + (width - w * s) / 2, top, scale: s }
+    return { left: left + (width - w * s) / 2, top: y, scale: s }
   }
 
   return {

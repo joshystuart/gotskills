@@ -6,13 +6,17 @@ import type { DemoDriver } from '../driver/driver.ts'
 /** The Settings view, with its registry list and "Add registry" row. */
 export function settingsModel(demo: DemoDriver) {
   return {
-    async startGitRegistry() {
-      await demo.click(addIds.addButton)
-      await demo.click(addIds.gitOption)
-    },
+    openAddRegistryMenu: () => demo.click(addIds.addButton),
+    chooseGitRepository: () => demo.click(addIds.gitOption),
     typeRegistryUrl: (url: string) => demo.type(addIds.urlInput, url),
-    confirmAddRegistry: () => demo.click(addIds.submitButton),
+    async confirmAddRegistry() {
+      await demo.click(addIds.submitButton)
+      await demo.waitForHidden(addIds.urlInput)
+    },
     openColourPicker: (registryId: string) => demo.click(ids.registryColourButton(registryId)),
-    chooseColour: (colour: string) => demo.click(nativeIds.colourSwatch(colour)),
+    async chooseColour(colour: string) {
+      await demo.click(nativeIds.colourSwatch(colour))
+      await demo.waitForHidden(nativeIds.colourPanel)
+    },
   }
 }

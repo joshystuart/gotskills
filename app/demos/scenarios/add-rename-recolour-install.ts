@@ -15,14 +15,16 @@ export default scenario({
   }) => {
     await caption('Add your team’s registry')
     await sidebar.openSettings()
-    await settings.startGitRegistry()
+    await settings.openAddRegistryMenu()
+    await settings.chooseGitRepository()
     await settings.typeRegistryUrl('https://github.com/acme/skills')
     await beat('url-typed')
     await settings.confirmAddRegistry()
-    await beat('syncing')
     await sidebar.waitForRegistry(acme)
     await beat('registry-added')
     await pause(600)
+    await sidebar.showView('all')
+    await beat('catalogue-filled')
 
     await caption('Give it a name and a colour')
     await sidebar.openRegistryMenu(acme)

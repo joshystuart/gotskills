@@ -9,13 +9,14 @@ function pathSlug(path: string): string {
 
 /** Test IDs for demo mode's HTML stand-ins for native UI. */
 export const nativeStandInTestIds = {
-  registryMenu: 'native-registry-menu',
-  registryMenuItem: (action: RegistryMenuAction) => `native-registry-menu-${action}`,
-  colourPanel: 'native-colour-panel',
-  colourSwatch: (colour: string) => `native-colour-${colour.replace(/^#/, '').toLowerCase()}`,
-  folderPicker: 'native-folder-picker',
-  folderOption: (path: string) => `native-folder-${pathSlug(path)}`,
-  folderOpen: 'native-folder-open',
-  folderCancel: 'native-folder-cancel',
-  trafficLights: 'native-traffic-lights',
+  registryMenu: 'native-stand-ins-registry-menu',
+  registryMenuItem: (action: RegistryMenuAction) => `native-stand-ins-registry-menu-${action}`,
+  colourPanel: 'native-stand-ins-colour-panel',
+  colourSwatch: (colour: string) =>
+    `native-stand-ins-colour-${colour.replace(/^#/, '').toLowerCase()}`,
+  folderPicker: 'native-stand-ins-folder-picker',
+  folderOption: (path: string) => `native-stand-ins-folder-${pathSlug(path)}`,
+  folderOpen: 'native-stand-ins-folder-open',
+  folderCancel: 'native-stand-ins-folder-cancel',
+  trafficLights: 'native-stand-ins-traffic-lights',
 } as const

@@ -2,13 +2,11 @@ import type { SeedName } from '../../src/renderer/src/demo/seeds.ts'
 import type { Models } from '../models/index.ts'
 import type { DemoDriver } from './driver.ts'
 
-/** What a scenario's steps receive: the driver's caption and pause, and the component models. */
-export interface ScenarioContext extends Models {
-  caption: DemoDriver['caption']
-  pause: DemoDriver['pause']
-  beat: DemoDriver['beat']
-  demo: DemoDriver
-}
+/**
+ * What a scenario's steps receive: the component models, and the driver's caption, pause and
+ * beat. Scenarios act through the models, never on test IDs directly.
+ */
+export interface ScenarioContext extends Models, Pick<DemoDriver, 'caption' | 'pause' | 'beat'> {}
 
 /** A recorded walkthrough: the seed it starts from and the steps it takes. */
 export interface Scenario {
