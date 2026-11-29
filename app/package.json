@@ -5,6 +5,8 @@
   "author": "Got Skills",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "demo": "node scripts/demo.mjs",
+    "demo:record": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON demos/driver/record.ts",
     "build": "tauri build",
     "build:release": "tauri build --bundles app,dmg,updater --config '{\"bundle\":{\"createUpdaterArtifacts\":true}}'",
     "render:dmg-background": "node scripts/render-dmg-background.mjs",
@@ -29,6 +31,7 @@
     "dompurify": "^3.5.0",
     "jsdom": "^31.0.1",
     "marked": "^18.3.0",
+    "playwright": "^1.65.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",

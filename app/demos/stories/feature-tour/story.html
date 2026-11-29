@@ -1,0 +1,579 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="kit-scenario" content="feature-tour" />
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url(inter.woff2) format('woff2');
+        font-weight: 100 900;
+      }
+      @font-face {
+        font-family: JB;
+        src: url(jbmono.woff2) format('woff2');
+        font-weight: 100 800;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      :root {
+        --bg: #09090b;
+        --surface: #111114;
+        --raised: #18181c;
+        --line: #232328;
+        --text: #ededf0;
+        --muted: #8d8d97;
+        --faint: #80808b;
+        --accent: #a98bf5;
+      }
+      html,
+      body {
+        width: 1600px;
+        height: 900px;
+        overflow: hidden;
+        background: var(--bg);
+        font-family: Inter, sans-serif;
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+      .canvas {
+        position: relative;
+        width: 1600px;
+        height: 900px;
+        overflow: hidden;
+        background:
+          radial-gradient(1000px 520px at 50% 0%, rgba(169, 139, 245, 0.12), transparent 70%),
+          var(--bg);
+      }
+      .cam {
+        position: absolute;
+        inset: 0;
+        transform-origin: 0 0;
+      }
+      .win {
+        position: absolute;
+        left: 210px;
+        top: 26px;
+        width: 1180px;
+        height: 760px;
+        border-radius: 12px;
+        overflow: hidden;
+        background: var(--bg);
+        box-shadow:
+          0 0 0 1px rgba(255, 255, 255, 0.1),
+          0 40px 120px rgba(0, 0, 0, 0.8);
+      }
+      .app {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 1180px;
+        height: 760px;
+        transform-origin: 0 0;
+      }
+      .app iframe {
+        position: absolute;
+        inset: 0;
+        width: 1180px;
+        height: 760px;
+        border: 0;
+        opacity: 0;
+        background: var(--bg);
+      }
+      .cursor {
+        position: absolute;
+        left: 0;
+        top: 0;
+        z-index: 20;
+        transform-origin: 4px 3px;
+        filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.6));
+      }
+      .shade {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 190px;
+        background: linear-gradient(to bottom, transparent, rgba(9, 9, 11, 0.96) 42%);
+        z-index: 30;
+      }
+      .cap {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 806px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 16px;
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        z-index: 31;
+        opacity: 0;
+      }
+      .cap .n {
+        width: 50px;
+        height: 50px;
+        border-radius: 13px;
+        display: grid;
+        place-items: center;
+        font-family: JB;
+        font-size: 25px;
+        font-weight: 700;
+        background: var(--raised);
+        color: var(--accent);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+      }
+      .cap .m {
+        color: var(--muted);
+        font-weight: 560;
+      }
+      .intro {
+        position: absolute;
+        inset: 0;
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background:
+          radial-gradient(760px 460px at 50% 46%, rgba(169, 139, 245, 0.16), transparent 70%),
+          var(--bg);
+      }
+      .intro .mark {
+        display: flex;
+        align-items: center;
+        gap: 34px;
+      }
+      .intro .logo {
+        width: 148px;
+        height: 148px;
+        filter: drop-shadow(0 18px 60px rgba(169, 139, 245, 0.35));
+      }
+      .intro .name {
+        font-size: 96px;
+        font-weight: 760;
+        letter-spacing: -0.045em;
+      }
+      .outro {
+        position: absolute;
+        inset: 0;
+        z-index: 50;
+        opacity: 0;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        background:
+          radial-gradient(760px 460px at 50% 34%, rgba(169, 139, 245, 0.16), transparent 70%),
+          var(--bg);
+      }
+      .outro .logo {
+        width: 176px;
+        height: 176px;
+        display: block;
+        margin: 0 auto -10px;
+        filter: drop-shadow(0 18px 60px rgba(169, 139, 245, 0.35));
+      }
+      .outro h2 {
+        margin-top: 44px;
+        font-size: 76px;
+        line-height: 1.02;
+        font-weight: 760;
+        letter-spacing: -0.045em;
+      }
+      .outro h2 .and {
+        color: var(--muted);
+      }
+      .outro p {
+        margin-top: 22px;
+        font-size: 34px;
+        color: var(--muted);
+        font-weight: 550;
+        letter-spacing: -0.02em;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+      }
+      .outro p b {
+        color: var(--text);
+        font-weight: 650;
+      }
+      .ver {
+        font-family: JB;
+        font-size: 22px;
+        font-weight: 600;
+        color: var(--text);
+        padding: 6px 13px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.07);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+      }
+      .outro .url {
+        margin-top: 46px;
+        font-family: JB;
+        font-size: 22px;
+        color: var(--faint);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="canvas">
+      <div class="cam">
+        <div class="win">
+          <div class="app">
+            <iframe data-beat="url-typed" src="beats/url-typed.html"></iframe>
+            <iframe data-beat="git-added" src="beats/git-added.html"></iframe>
+            <iframe data-beat="add-menu" src="beats/add-menu.html"></iframe>
+            <iframe data-beat="folder-picker" src="beats/folder-picker.html"></iframe>
+            <iframe data-beat="folder-chosen" src="beats/folder-chosen.html"></iframe>
+            <iframe data-beat="folder-row" src="beats/folder-row.html"></iframe>
+            <iframe data-beat="folder-added" src="beats/folder-added.html"></iframe>
+            <iframe data-beat="menu-open" src="beats/menu-open.html"></iframe>
+            <iframe data-beat="name-typed" src="beats/name-typed.html"></iframe>
+            <iframe data-beat="renamed" src="beats/renamed.html"></iframe>
+            <iframe data-beat="colour-panel" src="beats/colour-panel.html"></iframe>
+            <iframe data-beat="recoloured" src="beats/recoloured.html"></iframe>
+            <iframe data-beat="catalogue" src="beats/catalogue.html"></iframe>
+            <iframe data-beat="skill-open" src="beats/skill-open.html"></iframe>
+            <iframe data-beat="skill-body" src="beats/skill-body.html"></iframe>
+            <iframe data-beat="back-to-files" src="beats/back-to-files.html"></iframe>
+            <iframe data-beat="installed" src="beats/installed.html"></iframe>
+            <iframe data-beat="sync-menu" src="beats/sync-menu.html"></iframe>
+            <iframe data-beat="update-available" src="beats/update-available.html"></iframe>
+            <iframe data-beat="updated" src="beats/updated.html"></iframe>
+            <iframe data-beat="updated-body" src="beats/updated-body.html"></iframe>
+          </div>
+        </div>
+        <div class="cursor" id="cur">
+          <svg viewBox="0 0 24 24" width="26" height="26">
+            <path
+              d="M4 2.5 L4 19.5 L8.6 15.2 L11.6 21.6 L14.6 20.2 L11.7 14 L18 14 Z"
+              fill="#fff"
+              stroke="#000"
+              stroke-width="1.4"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+      </div>
+      <div class="shade"></div>
+      <div class="cap" id="cap1">
+        <span class="n">1</span
+        ><span>Add your team’s registry <span class="m">from any GitHub repo</span></span>
+      </div>
+      <div class="cap" id="cap2">
+        <span class="n">2</span
+        ><span>Or a folder on your Mac <span class="m">for skills you’re writing</span></span>
+      </div>
+      <div class="cap" id="cap3">
+        <span class="n">3</span
+        ><span>Name it and colour it <span class="m">to tell registries apart</span></span>
+      </div>
+      <div class="cap" id="cap4">
+        <span class="n">4</span
+        ><span>Read a skill <span class="m">before you install it</span></span>
+      </div>
+      <div class="cap" id="cap5">
+        <span class="n">5</span
+        ><span>Install it <span class="m">to every agent at once</span></span>
+      </div>
+      <div class="cap" id="cap6">
+        <span class="n">6</span
+        ><span>Update it <span class="m">when your team pushes a change</span></span>
+      </div>
+    </div>
+    <div class="intro">
+      <div class="mark">
+        <img class="logo" src="logo.svg" alt="" />
+        <span class="name">Got Skills</span>
+      </div>
+    </div>
+    <div class="outro">
+      <div>
+        <img class="logo" src="logo.svg" alt="" />
+        <h2>Every skill your team writes,<br /><span class="and">in every agent you use.</span></h2>
+        <p>Available now in <b>Got Skills</b> <span class="ver">0.0.23</span></p>
+        <div class="url">github.com/joshystuart/gotskills/releases</div>
+      </div>
+    </div>
+    <script src="kit.js"></script>
+    <script>
+      const acme = '7d1c3f5e-2a4b-4c6d-8e0f-1a2b3c4d5e6f'
+      const mine = '3e8a1b6c-5d2f-4a7e-9c0b-6f4d2e8a1c3b'
+      const acmeRow = `[data-testid="sidebar-registry-${acme}"]`
+      const mineRow = `[data-testid="sidebar-registry-${mine}"]`
+      const acmeSettings = `li[data-testid="settings-view-registry-${acme}"]`
+      const mineSettings = `li[data-testid="settings-view-registry-${mine}"]`
+      const registries = 'section[aria-label="Registries"]'
+      const submit = '[data-testid="add-registry-row-submit"]'
+      const mainAction = '[data-testid="skill-detail-panel-main-action"]'
+      const skillMd = '[data-testid="skill-files-section-file-SKILL.md"]'
+      const onThisMac = 'section[aria-label="On this Mac"]'
+      const files = 'section[aria-label="Files"]'
+      const codeReview = `[data-testid="catalogue-list-skill-${acme}/code-review"]`
+      const menu = '[data-testid="native-stand-ins-registry-menu"]'
+
+      const urlInput = 'url-typed >> [data-testid="add-registry-row-url"]'
+      const addButton = 'git-added >> [data-testid="add-registry-row-add"]'
+      const folderOption = 'add-menu >> [data-testid="add-registry-row-folder"]'
+      const picker = 'folder-picker >> [data-testid="native-stand-ins-folder-picker"]'
+      const mySkills =
+        'folder-picker >> [data-testid="native-stand-ins-folder-users-dana-code-my-skills"]'
+      const openFolder = 'folder-chosen >> [data-testid="native-stand-ins-folder-open"]'
+      const rename = 'menu-open >> [data-testid="native-stand-ins-registry-menu-rename"]'
+      const colourDot = `renamed >> [data-testid="settings-view-registry-colour-${acme}"]`
+      const pink = 'colour-panel >> [data-testid="native-stand-ins-colour-ff2d55"]'
+      const catalogueView = 'recoloured >> [data-testid="sidebar-view-all"]'
+      const catalogueSkills = 'catalogue >> div[aria-label="Skills"]'
+      const updateAll = 'update-available >> div[aria-label="Update all"]'
+      const syncNow = 'sync-menu >> [data-testid="native-stand-ins-registry-menu-sync"]'
+
+      const settingsBeats = [
+        'url-typed',
+        'git-added',
+        'add-menu',
+        'folder-picker',
+        'folder-chosen',
+        'folder-row',
+        'folder-added',
+        'menu-open',
+        'name-typed',
+        'renamed',
+        'colour-panel',
+        'recoloured',
+      ]
+
+      function scroller(node) {
+        for (let el = node.parentElement; el; el = el.parentElement) {
+          if (
+            el.scrollHeight > el.clientHeight &&
+            /auto|scroll/.test(getComputedStyle(el).overflowY)
+          ) {
+            return el
+          }
+        }
+        return null
+      }
+
+      function typeInto(target, at, dur) {
+        const input = Kit.el(target)
+        const style = getComputedStyle(input)
+        const context = document.createElement('canvas').getContext('2d')
+        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+        const box = Kit.rect(target)
+        const scale = box.width / input.offsetWidth
+        const inset = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
+        const width = context.measureText(input.value).width + 4
+        const cover = document.createElement('div')
+        Object.assign(cover.style, {
+          position: 'absolute',
+          left: `${box.left + inset * scale}px`,
+          top: `${box.top + 3 * scale}px`,
+          width: `${width * scale}px`,
+          height: `${box.height - 6 * scale}px`,
+          background: style.backgroundColor,
+          transformOrigin: 'right',
+          zIndex: 5,
+        })
+        document.querySelector('.cam').append(cover)
+        Kit.anim(cover, [{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], {
+          at,
+          dur,
+          ease: `steps(${input.value.length}, end)`,
+        })
+      }
+
+      function alignRegistries(top) {
+        for (const name of settingsBeats) {
+          const section = Kit.beat(name).contentDocument.querySelector(registries)
+          const pane = scroller(section)
+          if (pane) pane.scrollTop += section.getBoundingClientRect().top - top
+        }
+      }
+
+      window.setup = () => {
+        Kit.fitWindow()
+        for (const f of document.querySelectorAll('iframe[data-beat]')) {
+          f.contentDocument.getAnimations().forEach((a) => a.cancel())
+        }
+        alignRegistries(118)
+        Kit.beats([
+          ['url-typed', 0],
+          ['git-added', 2.7, 0.25],
+          ['add-menu', 6.55],
+          ['folder-picker', 7.55],
+          ['folder-chosen', 8.5],
+          ['folder-row', 9.35],
+          ['folder-added', 10.3, 0.25],
+          ['menu-open', 13.35],
+          ['name-typed', 14.15],
+          ['renamed', 15.4],
+          ['colour-panel', 16.75],
+          ['recoloured', 17.95],
+          ['catalogue', 19.55, 0.3],
+          ['skill-open', 22.15, 0.25],
+          ['skill-body', 23.35, 0.2],
+          ['back-to-files', 27.55],
+          ['installed', 28.6],
+          ['sync-menu', 33.15],
+          ['update-available', 34.1, 0.15],
+          ['updated', 36.6],
+          ['updated-body', 38.15, 0.2],
+        ])
+        Kit.captions([
+          ['#cap1', 1.0, 6.0],
+          ['#cap2', 6.2, 12.6],
+          ['#cap3', 12.8, 21.4],
+          ['#cap4', 21.6, 27.0],
+          ['#cap5', 27.2, 32.4],
+          ['#cap6', 32.6, 42.0],
+        ])
+
+        Kit.anim('.intro .mark', [{ transform: 'scale(.96)' }, { transform: 'none' }], {
+          at: 0,
+          dur: 0.85,
+          ease: 'cubic-bezier(.2,.8,.2,1)',
+        })
+        Kit.anim(
+          '.intro',
+          [
+            { opacity: 1, transform: 'none' },
+            { opacity: 0, transform: 'scale(1.06)' },
+          ],
+          { at: 0.45, dur: 0.4, ease: 'cubic-bezier(.4,0,.2,1)' }
+        )
+        Kit.press(`url-typed >> ${submit}`, 2.5)
+        Kit.glow(`git-added >> ${acmeRow}`, 3.0, 1.6)
+        Kit.glow(`git-added >> ${acmeSettings}`, 3.1, 1.6)
+
+        Kit.pop('add-menu >> .add-menu', 6.55, { origin: 'top left', from: 0.85 })
+        Kit.pop(picker, 7.55, { origin: 'top center', from: 0.9 })
+        Kit.press(`folder-row >> ${submit}`, 10.1)
+        Kit.glow(`folder-added >> ${mineRow}`, 10.6, 1.6)
+        Kit.glow(`folder-added >> ${mineSettings}`, 10.7, 1.6)
+
+        Kit.pop(`menu-open >> ${menu}`, 13.35, { origin: 'top left', from: 0.85 })
+        Kit.glow(`renamed >> ${acmeRow}`, 15.6, 1.2)
+        Kit.pop('colour-panel >> [data-testid="native-stand-ins-colour-panel"]', 16.75, {
+          origin: 'top left',
+          from: 0.85,
+        })
+        Kit.glow(`recoloured >> ${acmeRow}`, 18.1, 1.2)
+        Kit.glow(`recoloured >> ${acmeSettings}`, 18.2, 1.2)
+        Kit.stagger('catalogue >> [data-testid^="catalogue-list-skill-"]', 19.6, 0.05, 'rise', {
+          y: 14,
+        })
+        Kit.glow(`catalogue >> ${acmeRow}`, 20.3, 1.3)
+        Kit.glow(`catalogue >> ${mineRow}`, 20.4, 1.3)
+
+        Kit.rise(`skill-body >> ${files}`, 23.35, { y: 16 })
+
+        Kit.press(`back-to-files >> ${mainAction}`, 28.4)
+        Kit.glow(`installed >> ${onThisMac}`, 28.9, 2.6)
+        Kit.punch(`installed >> ${codeReview}`, 29.0)
+
+        Kit.pop(`sync-menu >> ${menu}`, 33.15, { origin: 'top left', from: 0.85 })
+        Kit.glow(updateAll, 34.4, 1.6)
+        Kit.glow(`update-available >> ${onThisMac}`, 34.7, 1.8)
+        Kit.press(`update-available >> ${mainAction}`, 36.4)
+        Kit.glow(`updated >> ${onThisMac}`, 36.8, 1.4)
+        Kit.glow('updated-body >> ol > li:text(Suggest a fix)', 38.6, 3.0)
+
+        Kit.anim('.outro', [{ opacity: 0 }, { opacity: 1 }], { at: 42.2, dur: 0.5 })
+        Kit.stagger('.outro .logo, .outro h2, .outro p, .outro .url', 42.25, 0.08, 'rise', {
+          y: 18,
+        })
+      }
+      window.layoutTime = 42
+      window.placeCursor = () =>
+        Kit.measure(() => {
+          typeInto(urlInput, 1.15, 1.05)
+          const sidebarZoom = { s: 1.75, dx: 160, dy: 90 }
+          Kit.camera([
+            { t: 0, on: 'full' },
+            { t: 0.5, on: 'full' },
+            { t: 1.2, on: urlInput, s: 1.6 },
+            { t: 2.6, on: urlInput, s: 1.6 },
+            { t: 3.4, on: `git-added >> ${registries}`, s: 1.3, dx: -120 },
+            { t: 6.0, on: `git-added >> ${registries}`, s: 1.3, dx: -120 },
+            { t: 7.3, on: picker, s: 1.5 },
+            { t: 9.3, on: picker, s: 1.5 },
+            { t: 10.0, on: `folder-added >> ${registries}`, s: 1.3, dx: -120 },
+            { t: 12.6, on: `folder-added >> ${registries}`, s: 1.3, dx: -120 },
+            { t: 13.2, on: `menu-open >> ${acmeRow}`, ...sidebarZoom },
+            { t: 16.0, on: `menu-open >> ${acmeRow}`, ...sidebarZoom },
+            { t: 16.6, on: colourDot, s: 1.6, dx: 160 },
+            { t: 18.9, on: colourDot, s: 1.6, dx: 160 },
+            { t: 19.8, on: catalogueSkills, s: 1.45, dx: -250, dy: -60 },
+            { t: 21.6, on: catalogueSkills, s: 1.45, dx: -250, dy: -60 },
+            { t: 22.6, on: `skill-open >> section[aria-label="Skill detail"]`, s: 1.3, dy: -60 },
+            { t: 23.4, on: `skill-open >> section[aria-label="Skill detail"]`, s: 1.3, dy: -60 },
+            { t: 24.0, on: `skill-body >> ${files}`, s: 1.7 },
+            { t: 27.0, on: `skill-body >> ${files}`, s: 1.7 },
+            { t: 27.8, on: `back-to-files >> ${mainAction}`, s: 1.5, dx: 120, dy: 80 },
+            { t: 28.7, on: `back-to-files >> ${mainAction}`, s: 1.5, dx: 120, dy: 80 },
+            { t: 29.3, on: `installed >> ${onThisMac}`, s: 1.5 },
+            { t: 32.4, on: `installed >> ${onThisMac}`, s: 1.5 },
+            { t: 33.0, on: `sync-menu >> ${acmeRow}`, ...sidebarZoom },
+            { t: 34.1, on: `sync-menu >> ${acmeRow}`, ...sidebarZoom },
+            { t: 34.8, on: updateAll, s: 1.3, dx: -100, dy: 240 },
+            { t: 35.5, on: updateAll, s: 1.3, dx: -100, dy: 240 },
+            { t: 36.0, on: `update-available >> ${onThisMac}`, s: 1.4, dy: -90 },
+            { t: 37.4, on: `update-available >> ${onThisMac}`, s: 1.4, dy: -90 },
+            { t: 38.6, on: `updated-body >> ${files}`, s: 1.6 },
+            { t: 41.6, on: `updated-body >> ${files}`, s: 1.6 },
+            { t: 42.2, on: 'full' },
+          ])
+          Kit.cursor('#cur', [
+            { t: 0, at: [900, 640], hidden: true },
+            { t: 1.7, at: [900, 640] },
+            { t: 2.4, at: `url-typed >> ${submit}`, click: true },
+            { t: 5.6, at: `url-typed >> ${submit}` },
+            { t: 6.4, at: addButton, click: true },
+            { t: 7.3, at: folderOption, click: true },
+            { t: 8.3, at: mySkills, click: true },
+            { t: 9.1, at: openFolder, click: true },
+            { t: 10.0, at: `folder-row >> ${submit}`, click: true },
+            { t: 12.4, at: `folder-row >> ${submit}` },
+            { t: 13.2, at: `folder-added >> ${acmeRow}`, click: true },
+            { t: 13.9, at: rename, click: true },
+            { t: 14.8, at: 'name-typed >> [data-testid="sidebar-rename-input"]' },
+            { t: 15.3, at: 'name-typed >> [data-testid="sidebar-rename-input"]' },
+            { t: 16.5, at: colourDot, click: true },
+            { t: 17.7, at: pink, click: true },
+            { t: 18.5, at: pink },
+            { t: 19.3, at: catalogueView, click: true },
+            { t: 21.1, at: [700, 500] },
+            { t: 21.9, at: `catalogue >> ${codeReview}`, click: true },
+            { t: 23.1, at: `skill-open >> ${skillMd}`, click: true },
+            { t: 26.4, at: `skill-body >> ${files}`, dy: 120 },
+            { t: 27.3, at: 'skill-body >> [data-testid="skill-files-section-back"]', click: true },
+            { t: 28.3, at: `back-to-files >> ${mainAction}`, click: true },
+            { t: 29.4, at: `installed >> ${onThisMac}`, dx: 200, dy: 120 },
+            { t: 32.4, at: `installed >> ${onThisMac}`, dx: 200, dy: 120 },
+            { t: 33.0, at: `installed >> ${acmeRow}`, click: true },
+            { t: 33.8, at: syncNow, click: true },
+            { t: 35.5, at: [900, 500] },
+            { t: 36.3, at: `update-available >> ${mainAction}`, click: true },
+            { t: 37.9, at: `updated >> ${skillMd}`, click: true },
+            { t: 41.4, at: `updated-body >> ${files}`, dx: 200, dy: -60 },
+            { t: 42.0, at: `updated-body >> ${files}`, dx: 200, dy: -60, hidden: true },
+          ])
+        })
+      Kit.timeline([
+        [0.85, 0, 0.85],
+        [6.15, 0.85, 6.2],
+        [7.5, 6.2, 12.8],
+        [9.5, 12.8, 21.6],
+        [6.5, 21.6, 27.2],
+        [6, 27.2, 32.6],
+        [11, 32.6, 42.2],
+        [1, 42.2, 43.2],
+        [2.5, 43.2, 43.2],
+      ])
+    </script>
+  </body>
+</html>

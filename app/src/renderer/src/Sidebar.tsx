@@ -12,6 +12,7 @@ import {
   type CatalogueView,
   type RegistryFilter,
 } from './cataloguePresentation'
+import { sidebarTestIds as testIds } from './Sidebar.testIds'
 
 /** Tooltip for a sidebar Registry button: the friendly name, if set, before the automatic name. */
 function registryButtonTitle(registry: RegistryRecord): string {
@@ -103,6 +104,7 @@ function RegistryRenameField({
         <input
           ref={inputRef}
           className="nav-rename-input"
+          data-testid={testIds.renameInput}
           aria-label="Registry name"
           maxLength={MAX_REGISTRY_NAME_LENGTH}
           value={value}
@@ -185,6 +187,7 @@ export function Sidebar({
             key={id}
             type="button"
             className="nav-item"
+            data-testid={testIds.viewButton(id)}
             aria-current={!settingsOpen && view === id ? 'page' : undefined}
             onClick={() => onSelectView(id)}
           >
@@ -224,6 +227,7 @@ export function Sidebar({
                 ]
                   .filter(Boolean)
                   .join(' ')}
+                data-testid={testIds.registryRow(registry.id)}
                 aria-pressed={registryFilter === registry.id}
                 title={registryButtonTitle(registry)}
                 onClick={() => onSelectRegistry(registry.id)}
@@ -258,6 +262,7 @@ export function Sidebar({
           type="button"
           className="nav-item"
           aria-label="Settings"
+          data-testid={testIds.settingsButton}
           aria-current={settingsOpen ? 'page' : undefined}
           onClick={onOpenSettings}
         >

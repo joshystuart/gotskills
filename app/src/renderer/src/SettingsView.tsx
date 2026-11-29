@@ -15,6 +15,7 @@ import {
   registryStatusLabel,
 } from './cataloguePresentation'
 import { AddRegistryRow, type AddRegistryForm } from './AddRegistryRow'
+import { settingsViewTestIds as testIds } from './SettingsView.testIds'
 
 interface RegistryEditForm {
   editingId: string | null
@@ -130,6 +131,7 @@ function RegistryColourPicker({
       <button
         type="button"
         className="dot-button"
+        data-testid={testIds.registryColourButton(registry.id)}
         aria-label={`Change colour for ${name}`}
         onClick={() => inputRef.current?.click()}
       >
@@ -185,6 +187,7 @@ function RegistryRow({
   return (
     <li
       ref={rowRef}
+      data-testid={testIds.registryRow(registry.id)}
       className={[
         'registry-item',
         registry.enabled ? null : 'off',

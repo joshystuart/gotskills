@@ -12,6 +12,7 @@ import {
   targetState,
   targetsWithSkill,
 } from './cataloguePresentation'
+import { catalogueListTestIds as testIds } from './CatalogueList.testIds'
 
 interface CatalogueListProps {
   skills: SkillSummary[]
@@ -113,6 +114,7 @@ export function CatalogueList({
               key={skill.id}
               type="button"
               role="option"
+              data-testid={testIds.skillRow(skill.id)}
               aria-selected={isSelected(skill.id)}
               className={`skill-row${isSelected(skill.id) ? ' selected' : ''}${skill.softDeleted ? ' soft-deleted' : ''}`}
               onClick={(event) =>

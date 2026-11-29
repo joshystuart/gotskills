@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import { MarkdownFileView } from './MarkdownFileView'
 import type { RendererApi, SkillFileContent, SkillFileEntry, SkillSummary } from '../../shared/ipc'
+import { skillFilesSectionTestIds as testIds } from './SkillFilesSection.testIds'
 
 interface SkillFilesSectionProps {
   api: RendererApi
@@ -88,7 +89,12 @@ export function SkillFilesSection({
     return (
       <section className="skill-files" aria-label="Files">
         <div className="skill-file-viewer-header">
-          <button type="button" className="skill-file-back" onClick={() => setSelected(null)}>
+          <button
+            type="button"
+            className="skill-file-back"
+            data-testid={testIds.backButton}
+            onClick={() => setSelected(null)}
+          >
             Back to files
           </button>
           <span className="skill-file-path mono">{selected.path}</span>
@@ -140,7 +146,12 @@ export function SkillFilesSection({
               className="skill-file-row"
               style={{ paddingLeft: `${depthOf(file.path) * 1.25}rem` }}
             >
-              <button type="button" className="skill-file-open" onClick={() => setSelected(file)}>
+              <button
+                type="button"
+                className="skill-file-open"
+                data-testid={testIds.fileRow(file.path)}
+                onClick={() => setSelected(file)}
+              >
                 <span className="skill-file-path mono">{file.path}</span>
                 <span className="skill-file-meta">
                   {!file.viewable ? <span className="skill-file-binary">not viewable</span> : null}
