@@ -104,6 +104,31 @@ describe('fake backend on the empty seed', () => {
     expect(events).toEqual([{ event: 'catalogueUpdated' }])
   })
 
+  it('sees the team’s pushed change on the next sync, so an installed skill has an update', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    const added = await api.addRegistry({ url: 'https://github.com/acme/skills' })
+    await api.install({
+      registryId: ACME_SKILLS_REGISTRY_ID,
+      folderName: 'code-review',
+      targets: ['~/.claude/skills'],
+      mirrorRevision: added.syncStatus.revision ?? '',
+    })
+
+    const synced = await api.syncRegistry(ACME_SKILLS_REGISTRY_ID)
+    const resynced = await api.syncRegistry(ACME_SKILLS_REGISTRY_ID)
+
+    expect(synced.revision).not.toBe(added.syncStatus.revision)
+    expect(resynced.revision).toBe(synced.revision)
+    const { skills } = await api.getCatalogue()
+    const codeReview = skills.find((skill) => skill.folderName === 'code-review')
+    expect(codeReview?.perTarget[0]).toEqual({
+      target: '~/.claude/skills',
+      state: 'update-available',
+      installedVersion: 'a1b2c3d',
+    })
+    expect(codeReview?.latestVersion).toBe('9c8b7a6')
+  })
+
   it('fails to add a URL outside the remote world, as the backend does for an inaccessible remote', async () => {
     const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
 

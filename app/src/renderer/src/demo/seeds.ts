@@ -33,6 +33,17 @@ export interface FakeRemote {
   /** HEAD SHA of a sync. */
   revision: string
   skills: FakeSkill[]
+  /**
+   * What later syncs see, in order, as when the team pushes a change: the second sync sees the
+   * first entry, and the last entry repeats.
+   */
+  later?: FakeRemoteVersion[]
+}
+
+/** The state of a remote at one sync. */
+export interface FakeRemoteVersion {
+  revision: string
+  skills: FakeSkill[]
 }
 
 /** A Registry the seed starts with already added. */
@@ -69,13 +80,19 @@ export interface Seed {
 /** The Registry id `https://github.com/acme/skills` gets when it is added. */
 export const ACME_SKILLS_REGISTRY_ID = '7d1c3f5e-2a4b-4c6d-8e0f-1a2b3c4d5e6f'
 
+/** The Registry id the `~/code/my-skills` folder gets when it is added. */
+export const MY_SKILLS_REGISTRY_ID = '3e8a1b6c-5d2f-4a7e-9c0b-6f4d2e8a1c3b'
+
 const ACME_UPDATED_AT = '2026-11-20T09:30:00Z'
+const ACME_PUSHED_AT = '2026-11-28T16:05:00Z'
+const MY_SKILLS_UPDATED_AT = '2026-11-26T11:15:00Z'
 
 function skillMarkdown(name: string, description: string, body: string): string {
   return `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\n${body}\n`
 }
 
-function acmeSkill(
+function skill(
+  updatedAt: string,
   folderName: string,
   name: string,
   description: string,
@@ -87,10 +104,41 @@ function acmeSkill(
     name,
     description,
     provenanceSha,
-    updatedAt: ACME_UPDATED_AT,
+    updatedAt,
     files: [{ path: 'SKILL.md', content: skillMarkdown(name, description, body) }],
   }
 }
+
+const acmeSkill = skill.bind(null, ACME_UPDATED_AT)
+const mySkill = skill.bind(null, MY_SKILLS_UPDATED_AT)
+
+const CODE_REVIEW_DESCRIPTION = 'Review a change against the Acme style guide and flag risky edits.'
+
+const codeReviewSteps = [
+  '## Steps',
+  '',
+  '1. Read the whole diff before commenting.',
+  '2. Check names, errors and tests against the style guide.',
+  '3. Flag migrations, auth changes and deleted tests as risky.',
+  '4. List findings by severity: blocker, should fix, nit.',
+].join('\n')
+
+const codeReview = acmeSkill(
+  'code-review',
+  'Code Review',
+  CODE_REVIEW_DESCRIPTION,
+  'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+  codeReviewSteps
+)
+
+const codeReviewPushed = skill(
+  ACME_PUSHED_AT,
+  'code-review',
+  'Code Review',
+  CODE_REVIEW_DESCRIPTION,
+  '9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b',
+  `${codeReviewSteps}\n5. Suggest a fix for every blocker.`
+)
 
 const acmeSkills: FakeRemote = {
   source: 'git',
@@ -101,13 +149,7 @@ const acmeSkills: FakeRemote = {
   branch: 'main',
   revision: '4f2c9e1a7b3d5f60812c4e6a8b0d2f4a6c8e0b13',
   skills: [
-    acmeSkill(
-      'code-review',
-      'Code Review',
-      'Review a change against the Acme style guide and flag risky edits.',
-      'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
-      'Read the diff, check it against the style guide, and list findings by severity.'
-    ),
+    codeReview,
     acmeSkill(
       'commit-messages',
       'Commit Messages',
@@ -160,6 +202,46 @@ const acmeSkills: FakeRemote = {
   ],
 }
 
+acmeSkills.later = [
+  {
+    revision: '7a5e3c1b9d8f6e4c2a0b8d6f4e2c0a8b6d4f2e01',
+    skills: acmeSkills.skills.map((each) => (each === codeReview ? codeReviewPushed : each)),
+  },
+]
+
+const mySkills: FakeRemote = {
+  source: 'local',
+  url: '/Users/dana/code/my-skills',
+  registryId: MY_SKILLS_REGISTRY_ID,
+  githubOwner: null,
+  githubRepo: null,
+  branch: '',
+  revision: '5b7d9f1a3c5e7092b4d6f8a0c2e4f6a8b0d2c4e6',
+  skills: [
+    mySkill(
+      'pr-description',
+      'PR Description',
+      'Draft a pull request description from the branch’s commits.',
+      '2a4c6e8f0b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a',
+      'Say what changed and why, then how it was tested.'
+    ),
+    mySkill(
+      'standup-notes',
+      'Standup Notes',
+      'Turn yesterday’s commits and issues into a three-line standup.',
+      '3b5d7f9a1c3e5a7c9e1b3d5f7a9c1e3b5d7f9a2c',
+      'Done, doing next, and anything blocked.'
+    ),
+    mySkill(
+      'debug-journal',
+      'Debug Journal',
+      'Keep a running log of hypotheses while chasing a bug.',
+      '4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e',
+      'Write each hypothesis, the test that checks it, and the result.'
+    ),
+  ],
+}
+
 const targets: InstallTargetStatus[] = [
   {
     id: '~/.claude/skills',
@@ -194,7 +276,7 @@ const empty: Seed = {
   agents,
   appearance: { theme: 'dark', fontSize: 'default' },
   appUpdate: { kind: 'idle', currentVersion: '0.0.22' },
-  remotes: [acmeSkills],
+  remotes: [acmeSkills, mySkills],
 }
 
 /** Every named seed, by the name a demo URL uses (`?seed=empty`). */

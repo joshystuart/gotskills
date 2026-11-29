@@ -8,5 +8,9 @@ export function skillDetailModel(demo: DemoDriver) {
       await demo.click(ids.mainAction)
       await demo.waitForHidden(ids.mainAction)
     },
+    async update() {
+      await demo.click(ids.mainAction)
+      await demo.waitForHidden(ids.mainAction)
+    },
   }
 }

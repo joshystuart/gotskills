@@ -8,10 +8,15 @@ export function settingsModel(demo: DemoDriver) {
   return {
     openAddRegistryMenu: () => demo.click(addIds.addButton),
     chooseGitRepository: () => demo.click(addIds.gitOption),
+    chooseFolder: () => demo.click(addIds.folderOption),
     typeRegistryUrl: (url: string) => demo.type(addIds.urlInput, url),
     async confirmAddRegistry() {
       await demo.click(addIds.submitButton)
       await demo.waitForHidden(addIds.urlInput)
+    },
+    async confirmAddFolder() {
+      await demo.click(addIds.submitButton)
+      await demo.waitForHidden(addIds.submitButton)
     },
     openColourPicker: (registryId: string) => demo.click(ids.registryColourButton(registryId)),
     async chooseColour(colour: string) {

@@ -25,7 +25,7 @@ import {
 } from '../../../shared/ipc'
 import { canonicalizeRegistryUrl } from '../../../shared/registryUrl'
 import { shortSha } from '../../../shared/shortSha'
-import type { FakeRemote, FakeSkill, Seed } from './seeds'
+import type { FakeRemote, FakeRemoteVersion, FakeSkill, Seed } from './seeds'
 
 /** The parts of the app that open native UI; demo mode supplies HTML stand-ins. */
 export interface FakeNativeUi {
@@ -169,6 +169,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   let autoDownload = true
   let syncConcurrency = 4
   let generatedIds = 0
+  const syncsByRemote = new Map<FakeRemote, number>()
 
   const statusListeners = new Set<(status: SyncStatus) => void>()
   const catalogueListeners = new Set<() => void>()
@@ -188,6 +189,14 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
 
   function remoteFor(key: string): FakeRemote | undefined {
     return seed.remotes.find((remote) => canonicalize(remote.url, seed.home).key === key)
+  }
+
+  /** What the next sync of `remote` sees: its first version, then each of `later` in turn. */
+  function nextVersion(remote: FakeRemote): FakeRemoteVersion {
+    const versions = [{ revision: remote.revision, skills: remote.skills }, ...(remote.later ?? [])]
+    const synced = syncsByRemote.get(remote) ?? 0
+    syncsByRemote.set(remote, synced + 1)
+    return versions[Math.min(synced, versions.length - 1)]
   }
 
   function nextId(): string {
@@ -352,13 +361,14 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     await wait(syncMs)
     const remote = remoteFor(registry.canonicalKey)
     if (remote) {
+      const version = nextVersion(remote)
       registry.marker = {
         status: 'synced',
         lastSyncedAt: now(),
-        revision: remote.revision,
+        revision: version.revision,
         stale: false,
       }
-      registry.snapshot = remote.skills
+      registry.snapshot = version.skills
     } else {
       registry.marker = {
         ...registry.marker,
@@ -402,6 +412,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     const remote = remoteFor(canonical.key)
     if (!remote) throw new Error(`Seed registry ${seeded.url} has no remote`)
     const registry = newRegistry(canonical, remote.registryId, remote.branch)
+    const version = nextVersion(remote)
     registry.name = seeded.name ?? null
     registry.colour = seeded.colour?.toLowerCase() ?? null
     registry.enabled = seeded.enabled ?? true
@@ -409,10 +420,10 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     registry.marker = {
       status: 'synced',
       lastSyncedAt: seeded.lastSyncedAt,
-      revision: remote.revision,
+      revision: version.revision,
       stale: false,
     }
-    registry.snapshot = remote.skills
+    registry.snapshot = version.skills
     registries.push(registry)
   }
   for (const seeded of seed.installs) {
