@@ -4,6 +4,8 @@
 
 A macOS app for browsing, installing, and updating agent skills for Claude Code, Cursor, Codex, Goose and many more. No command line needed.
 
+https://github.com/user-attachments/assets/083fc949-afa3-493f-8d72-7ac2a981590a
+
 ![The catalogue with a skill's details open](docs/adr/img/main.png)
 
 _See installed folder counts and update alerts at a glance. Open a skill for each agent's status, actions, and files._
