@@ -8,12 +8,19 @@ The agent is told:
 
 ## Demo
 
-After a 413-word answer to "Explain this repo", `/1mtl` gave this 57-word reply:
+After a 469-word answer to "Explain how ocean rip currents work", `/1mtl` gave this 50-word reply:
 
-> Got Skills is a macOS Tauri app (Rust backend in `app/src-tauri`, Vite frontend in `app/src/renderer`). It lets you browse, install and update AI agent skills from Git or local registries. It installs them into each agent's skills folder, such as Claude Code, Cursor and Codex.
+> **Rip currents:** narrow channels of water flowing away from shore. They pull you out, not under.
 >
-> Before handing work back, run `npm run check` from the repo root.
+> **If caught:**
+>
+> 1. Don't fight it.
+> 2. Float, and stay calm.
+> 3. Swim parallel to shore until you're out of the current, then angle back in.
+> 4. Wave and shout for help.
+>
+> Rest easy.
 
-"Provide a concise summary" gave 162 words. [See the full comparison.](../README.md#demo)
+"Provide a concise summary" gave 157 words and kept the science. [See the full comparison.](../README.md#demo)
 
 Want a little more detail? Use [5mtl](../5mtl/).

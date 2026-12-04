@@ -8,19 +8,24 @@ The agent is told:
 
 ## Demo
 
-After a 413-word answer to "Explain this repo", `/5mtl` gave this 90-word reply:
+After a 469-word answer to "Explain how ocean rip currents work", `/5mtl` gave this 120-word reply:
 
-> Got Skills is a macOS Tauri app (Vite frontend in `app/src/renderer`, Rust backend in `app/src-tauri`) for browsing, installing and updating AI agent skills from Git or local registries. It installs them into each agent's skills folder, including the shared `~/.agents/skills`.
+> **Rip currents are narrow channels of water flowing away from shore.** Waves push water onto the beach, and it escapes back out through a gap in the sandbar or seafloor. That makes a fast stream, often faster than you can swim.
 >
-> Rules that matter if you work in it:
+> **If you're caught in one:**
 >
-> - Don't write `//` or `/* */` comments in code.
-> - Run `npm run check` from the repo root before handing work back.
-> - Use Conventional Commits with no attribution lines.
-> - Bump the patch version for features and fixes.
+> 1. Don't fight it, and don't swim straight back to shore.
+> 2. Float or tread water, and wave for help.
+> 3. Swim parallel to the shore until you're out of the current, then angle back in.
+>
+> They carry you out. They don't pull you under.
+>
+> **To spot one,** look for a darker, calmer gap in the waves, choppy water, or foam and debris moving out to sea.
+>
+> Swim where there are lifeguards.
 >
 > Rest easy.
 
-"Provide a concise summary" gave 162 words. [See the full comparison.](../README.md#demo)
+"Provide a concise summary" gave 157 words. [See the full comparison.](../README.md#demo)
 
 Need it shorter still? Use [1mtl](../1mtl/).

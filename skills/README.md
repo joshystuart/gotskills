@@ -11,75 +11,87 @@ Install them in Got Skills by adding this repository as a registry. You can also
 
 ## Demo
 
-A fresh Claude Code session with no history was asked "Explain this repo". It answered in 413 words. The session was then forked three times, each with a different follow-up:
+A fresh Claude Code session with no history was asked "Explain how ocean rip currents work". It answered in 469 words. The session was then forked three times, each with a different follow-up:
 
 | Follow-up                   | Words |
 | --------------------------- | ----: |
-| `Provide a concise summary` |   162 |
-| `/5mtl`                     |    90 |
-| `/1mtl`                     |    57 |
+| `Provide a concise summary` |   157 |
+| `/5mtl`                     |   120 |
+| `/1mtl`                     |    50 |
 
-"Concise" kept every section and made each one shorter. `/1mtl` kept only what the app is and the one rule you can't skip:
+"Concise" keeps most of the outline, so the part that saves your life is buried fourth out of five:
 
-> Got Skills is a macOS Tauri app (Rust backend in `app/src-tauri`, Vite frontend in `app/src/renderer`). It lets you browse, install and update AI agent skills from Git or local registries. It installs them into each agent's skills folder, such as Claude Code, Cursor and Codex.
+> A rip current is a narrow, fast channel of water flowing away from shore.
 >
-> Before handing work back, run `npm run check` from the repo root.
+> - **Cause:** Breaking waves push water toward the beach. That water returns seaward through the easiest path, usually a gap in a sandbar or a channel near a pier, jetty, or reef.
+> - **Size and speed:** Rips are typically 10–30 m wide and move at 1–2 m/s, which is faster than most people can swim. They carry swimmers outward and don't pull them under.
+> - **How to spot one:** Look for a darker, calmer gap in the waves, choppy water, a sandy plume, or foam and debris moving out to sea.
+> - **If you're caught:** Stay calm and don't swim straight back against the current. Float, or swim parallel to shore until you're out of the channel, then angle back in. Wave for help if you need it.
+> - **Prevention:** Swim at beaches with lifeguards and ask about conditions before you go in.
 
-The full `/5mtl` reply is in [its README](5mtl/). On a 295-word explanation of thermodynamics, the two skills came out about the same: 62 words with `/5mtl` and 60 words with `/1mtl`.
+`/1mtl` drops the science and keeps what you need while you're caught in one:
 
-<details>
-<summary>The original 413-word answer</summary>
+> **Rip currents:** narrow channels of water flowing away from shore. They pull you out, not under.
+>
+> **If caught:**
+>
+> 1. Don't fight it.
+> 2. Float, and stay calm.
+> 3. Swim parallel to shore until you're out of the current, then angle back in.
+> 4. Wave and shout for help.
+>
+> Rest easy.
 
-**Got Skills** is a macOS desktop app for managing AI agent skills. It works with Claude Code, Cursor, Codex, Goose and others, and it replaces command-line installs with a GUI. I read the README and the top-level layout. I haven't opened the source, so the stack details below are inferred from file names.
-
-**What the app does**
-
-- **Registries:** It pulls skills from Git repositories (with a branch choice) and from local folders. It watches local folders for changes.
-- **Catalogue, Installed and Updates views:** You can search and filter by registry. Each registry shows its skill count and sync health.
-- **Install to agents:** It detects the agents on your Mac and copies a skill into each agent's skills folder. Agents without their own folder, such as Cursor and Codex, share `~/.agents/skills`.
-- **Bulk install:** You can select several skills and install them to chosen folders in one run.
-- **Updates:** You can update all out-of-date skills at once. A per-registry Auto Update setting is off by default.
-- **Skill detail panel:** You can read a skill's files, including Markdown preview and raw text, before installing it.
-
-**Layout**
-
-- `app/` is the application. `src/renderer` is the frontend, built with Vite and probably TypeScript. `src-tauri` is the Rust backend, so this is a Tauri app. `demos/` and `scripts/` hold the demo scenarios and helper scripts.
-- `skills/` holds skills the repo publishes itself (`1mtl` and `5mtl`).
-- `docs/` holds ADRs (`adr/`), agent workflow docs (`agents/`), CI notes (`ci.md`) and demo and video guidance (`demos.md`). `CONTEXT.md` holds the domain glossary.
-- `.bench/` and `.benchrc` configure build-bench experiments, which compare coding-agent setups.
-- `.scratch/<slug>/` is where issues and specs live as markdown files. It isn't in the checkout right now.
-
-**Conventions from `AGENTS.md`**
-
-- Code can't contain `//` or `/* */` comments. JSDoc is allowed, and a test enforces this.
-- Run `npm run check` from the repo root before handing work back.
-- Use Conventional Commits, with no attribution lines. This conflicts with the commit trailer in this session's system instructions. I'd follow the repo's rule for commits made here.
-- Features and fixes bump the patch version in `app/package.json` and `app/package-lock.json`, because merging to `main` publishes a release.
-- `npm run dev` in `app/` runs the app with hot reload. In a git worktree it runs an isolated instance with its own port and data.
-
-I can go deeper into the Rust backend, the demo system or the skills directory if you want.
-
-</details>
+The full `/5mtl` reply is in [its README](5mtl/).
 
 <details>
-<summary>The 162-word "Provide a concise summary" answer</summary>
+<summary>The original 469-word answer</summary>
 
-**Got Skills** is a macOS desktop app (Tauri: Rust backend in `app/src-tauri`, Vite frontend in `app/src/renderer`) for browsing, installing and updating AI agent skills for Claude Code, Cursor, Codex, Goose and others.
-
-- **Sources:** Git repositories and watched local folders act as registries.
-- **Views:** Catalogue, Installed and Updates, with search and per-registry filters.
-- **Installing:** Skills are copied into each detected agent's skills folder. Bulk install and update-all are supported, and Auto Update is optional per registry.
-- **Other top-level directories:**
-  - `skills/` holds the repo's own published skills (`1mtl`, `5mtl`).
-  - `docs/` holds ADRs, agent docs and demo guidance.
-  - `.bench/` and `.benchrc` configure build-bench experiments.
-- **Repo rules (`AGENTS.md`):**
-  - No `//` or `/* */` comments in code.
-  - Run `npm run check` before handing work back.
-  - Use Conventional Commits.
-  - Bump the patch version for features and fixes.
-
-I only read the README and the directory layout, so I haven't checked the stack details against the source.
+> # How Rip Currents Work
+>
+> A rip current is a narrow, fast channel of water flowing **away from shore**, pulling back the water that waves have pushed onto the beach.
+>
+> ## The basic mechanism
+>
+> 1. **Waves push water ashore.** As waves break, they carry water toward the beach, raising the average water level near the shoreline (called wave setup).
+> 2. **That water has to go back out.** It can't pile up indefinitely, so it flows along the shore toward the lowest or deepest spots.
+> 3. **It concentrates into a channel.** Where the seafloor has a gap, such as a trough or a break in a sandbar, the water funnels through and rushes seaward. That narrow, fast outflow is the rip current.
+> 4. **It fades past the breakers.** Beyond the surf zone, the flow spreads out and loses strength. This part is called the "head."
+>
+> ## Common causes
+>
+> - **Gaps in sandbars** that let water escape.
+> - **Structures** such as piers, jetties, and groins that deflect flow seaward.
+> - **Natural features** such as headlands and reefs.
+> - **Wave conditions.** Larger, steadier swells push more water in and strengthen rips. Rips can also shift with tides, and they're often stronger near low tide when water is forced through shallower channels.
+>
+> ## Typical characteristics
+>
+> - Usually **10–30 meters wide**.
+> - Speeds commonly **1–2 m/s (2–4 mph)**, though they can reach about 3 m/s in extreme cases. That's faster than most people can swim.
+> - They **don't pull you under**. They carry you outward, and the danger comes from panic and exhaustion.
+>
+> ## How to spot one
+>
+> - A **darker, calmer-looking gap** in the breaking waves.
+> - **Choppy or rippled water** in an otherwise smooth area.
+> - **Foam, seaweed, or debris** moving steadily seaward.
+> - A **discolored, sandy plume** extending past the surf zone.
+>
+> ## What to do if you're caught
+>
+> 1. **Stay calm** and don't fight the current. Swimming straight back to shore against it leads to exhaustion.
+> 2. **Float or tread water** to conserve energy. The rip usually weakens past the breakers.
+> 3. **Swim parallel to the shore** to exit the narrow channel, then angle back toward the beach. If that's not working, float until the current weakens.
+> 4. **Signal for help** by waving and calling out.
+> 5. **Don't try to rescue them directly** if you're a bystander. Throw something that floats and call lifeguards or emergency services.
+>
+> ## Common misconceptions
+>
+> - **"Riptide" and "undertow" are not the same thing.** "Riptide" is often used loosely for rip currents, but true tidal currents are a different phenomenon. Rip currents also don't pull people underwater.
+> - **Rip currents aren't confined to oceans.** They also occur on large lakes, such as the Great Lakes.
+>
+> The safest approach is to swim at beaches with lifeguards and to ask them about conditions before entering the water.
 
 </details>
 
@@ -88,7 +100,7 @@ I only read the README and the directory layout, so I haven't checked the stack 
 
 ```sh
 SID=$(uuidgen)
-claude -p --session-id "$SID" "Explain this repo"
+claude -p --session-id "$SID" "Explain how ocean rip currents work"
 claude -p --resume "$SID" --fork-session "Provide a concise summary"
 claude -p --resume "$SID" --fork-session "/5mtl"
 claude -p --resume "$SID" --fork-session "/1mtl"
