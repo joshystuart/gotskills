@@ -16,8 +16,8 @@ A fresh Claude Code session with no history was asked "Explain how ocean rip cur
 | Follow-up                   | Words |
 | --------------------------- | ----: |
 | `Provide a concise summary` |   157 |
-| `/5mtl`                     |   120 |
-| `/1mtl`                     |    50 |
+| `/5mtl`                     |    89 |
+| `/1mtl`                     |    57 |
 
 "Concise" keeps most of the outline, so the part that saves your life is buried fourth out of five:
 
@@ -29,20 +29,19 @@ A fresh Claude Code session with no history was asked "Explain how ocean rip cur
 > - **If you're caught:** Stay calm and don't swim straight back against the current. Float, or swim parallel to shore until you're out of the channel, then angle back in. Wave for help if you need it.
 > - **Prevention:** Swim at beaches with lifeguards and ask about conditions before you go in.
 
-`/1mtl` drops the science and keeps what you need while you're caught in one:
+`/1mtl` drops most of the science and keeps what you need while you're caught in one:
 
-> **Rip currents:** narrow channels of water flowing away from shore. They pull you out, not under.
+> **Rip currents:** Water pushed ashore by waves rushes back out through a narrow channel, like a gap in a sandbar. They carry you out, not under.
 >
 > **If caught:**
 >
-> 1. Don't fight it.
-> 2. Float, and stay calm.
-> 3. Swim parallel to shore until you're out of the current, then angle back in.
-> 4. Wave and shout for help.
->
-> Rest easy.
+> 1. Don't fight it or swim straight to shore.
+> 2. Float, or swim parallel to the shore until you're out of the channel.
+> 3. Wave and call for help.
 
 The full `/5mtl` reply is in [its README](5mtl/).
+
+To check a change to a skill, run the [evals](evals/).
 
 <details>
 <summary>The original 469-word answer</summary>
@@ -102,8 +101,10 @@ The full `/5mtl` reply is in [its README](5mtl/).
 SID=$(uuidgen)
 claude -p --session-id "$SID" "Explain how ocean rip currents work"
 claude -p --resume "$SID" --fork-session "Provide a concise summary"
-claude -p --resume "$SID" --fork-session "/5mtl"
-claude -p --resume "$SID" --fork-session "/1mtl"
+claude -p --resume "$SID" --fork-session "$(tail -n 1 5mtl/SKILL.md)"
+claude -p --resume "$SID" --fork-session "$(tail -n 1 1mtl/SKILL.md)"
 ```
+
+The skills are sent as their prompt text, so the demo uses the versions in this folder rather than any installed copy.
 
 </details>
