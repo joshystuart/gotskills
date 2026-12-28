@@ -458,6 +458,22 @@ fn records_access_required_for_an_ambiguous_auth_failure() {
 }
 
 #[test]
+fn records_access_required_when_the_status_ends_a_long_git_error() {
+    let h = harness_with(Some(failing_sync(concat!(
+        "Command failed: git clone --branch main --single-branch https://github.com/example-org/private-skills ",
+        "/Users/someone/Library/Application Support/com.igotskills.app/mirrors/3f2b1c5d-8a7e-4d1e-9a57-0c2d4e6f8a1b\n",
+        "Cloning into '/Users/someone/Library/Application Support/com.igotskills.app/mirrors/3f2b1c5d-8a7e-4d1e-9a57-0c2d4e6f8a1b'...\n",
+        "fatal: unable to access 'https://github.com/example-org/private-skills/': The requested URL returned error: 403",
+    ))));
+    without_default(&h.backend);
+    let record = add(&h.backend, &h.data.path().join("private"));
+    assert_eq!(
+        record.sync_status.reason,
+        Some(SyncFailureReason::AccessRequired)
+    );
+}
+
+#[test]
 fn an_inaccessible_registry_does_not_block_others() {
     let sync: SyncFn = Arc::new(move |conn, config| {
         if config.url.starts_with("https://") {
