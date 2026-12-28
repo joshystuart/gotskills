@@ -35,12 +35,12 @@ impl StoredRegistry {
 }
 
 impl rusqlite::types::ToSql for RegistrySource {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(match self {
+    fn to_sql(&self, target: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
+        match self {
             Self::Git => "git",
             Self::Local => "local",
         }
-        .into())
+        .to_sql(target)
     }
 }
 
