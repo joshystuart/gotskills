@@ -4,7 +4,7 @@ version = "0.0.13"
 description = "Got Skills, an internal app store for agent skills"
 authors = ["Got Skills"]
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.97"
 
 [lib]
 name = "got_skills_lib"
