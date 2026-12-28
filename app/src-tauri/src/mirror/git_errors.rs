@@ -12,7 +12,7 @@ fn access_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
         Regex::new(
-            r"(?i)Authentication failed|could not read Username|Invalid username or password|terminal prompts disabled|403|401|Repository not found|repository not found|access denied|Permission denied \(publickey\)",
+            r"(?i)Authentication failed|could not read Username|Invalid username or password|terminal prompts disabled|(?:returned error:|HTTP) 40[13]\b|Repository not found|repository not found|access denied|Permission denied \(publickey\)",
         )
         .expect("valid access pattern")
     })
@@ -70,6 +70,7 @@ mod tests {
             "terminal prompts disabled",
             "The requested URL returned error: 403",
             "The requested URL returned error: 401",
+            "error: RPC failed; HTTP 403",
         ] {
             assert_eq!(
                 classify_git_error(message),
@@ -85,6 +86,7 @@ mod tests {
             "fatal: unable to access: Could not resolve host: github.com",
             "ssh: connect to host github.com port 22: Operation timed out",
             "fatal: unable to access: Failed to connect",
+            "Cloning into bare repository '/tmp/mirrors/3f401b2c-8403-4d1e-9a57-0c2d4e6f8a1b'...\nfatal: Could not read from remote repository.",
         ] {
             assert_eq!(
                 classify_git_error(message),
