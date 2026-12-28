@@ -228,7 +228,7 @@ impl Backend {
         } = options;
         let conn = open_database(&paths.database())?;
         conn.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
-        convert_symlink_installs(&conn, &environment.home)?;
+        convert_symlink_installs(&conn, &environment.home, &|id| paths.mirror(id))?;
         let telemetry = {
             let environment = environment.clone();
             let database = paths.database();

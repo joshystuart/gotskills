@@ -13,6 +13,7 @@ pub mod install;
 pub mod mutex;
 pub mod reconcile;
 pub mod records;
+pub mod skill_tree;
 pub mod targets;
 pub mod uninstall;
 
