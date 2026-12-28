@@ -61,8 +61,43 @@ fn is_excluded_path(path: &str) -> bool {
         || parts.any(|directory| is_excluded(directory, true))
 }
 
+/// The files whose Git hash, computed with `options`, isn't the original one.
+fn differing<'a>(
+    mirror_path: &Path,
+    options: &[&str],
+    files: Vec<(&'a String, &'a PathBuf)>,
+    original: &BTreeMap<String, String>,
+) -> Result<Vec<(&'a String, &'a PathBuf)>, GitError> {
+    let mut changed = Vec::new();
+    for batch in files.chunks(HASH_BATCH) {
+        let paths: Vec<_> = batch
+            .iter()
+            .map(|(_, file)| file.to_string_lossy())
+            .collect();
+        let mut args = vec!["hash-object"];
+        args.extend(options);
+        args.push("--");
+        args.extend(paths.iter().map(|path| path.as_ref()));
+        let output = git(mirror_path, &args)?;
+        let hashes: Vec<_> = output.lines().collect();
+        if hashes.len() != batch.len() {
+            return Err(GitError::new("Invalid git hash output"));
+        }
+        changed.extend(
+            batch
+                .iter()
+                .zip(hashes)
+                .filter(|((path, _), hash)| original[*path] != *hash)
+                .map(|(file, _)| *file),
+        );
+    }
+    Ok(changed)
+}
+
 /// Paths that differ from the Git tree they were installed from. Symlinks are
 /// installed as the files they point at, so they can't be checked and are left out.
+/// Git may or may not have converted a file's line endings on checkout, so a file
+/// is unedited when its hash matches either way.
 fn edited_since_tree(
     mirror_path: &Path,
     tree: &str,
@@ -102,24 +137,9 @@ fn edited_since_tree(
         .partition(|(path, _)| original.contains_key(*path));
     edited.extend(added.into_iter().map(|(path, _)| path.clone()));
 
-    for batch in kept.chunks(HASH_BATCH) {
-        let files: Vec<_> = batch
-            .iter()
-            .map(|(_, file)| file.to_string_lossy())
-            .collect();
-        let mut args = vec!["hash-object", "--"];
-        args.extend(files.iter().map(|file| file.as_ref()));
-        let output = git(mirror_path, &args)?;
-        let hashes: Vec<_> = output.lines().collect();
-        if hashes.len() != batch.len() {
-            return Err(GitError::new("Invalid git hash output"));
-        }
-        for ((path, _), hash) in batch.iter().zip(hashes) {
-            if original[*path] != hash {
-                edited.insert((*path).clone());
-            }
-        }
-    }
+    let changed = differing(mirror_path, &[], kept, &original)?;
+    let changed = differing(mirror_path, &["--no-filters"], changed, &original)?;
+    edited.extend(changed.into_iter().map(|(path, _)| path.clone()));
     Ok(edited)
 }
 

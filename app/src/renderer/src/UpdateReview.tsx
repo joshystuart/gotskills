@@ -57,6 +57,10 @@ function isText(content: SkillFileContent | undefined): boolean {
   return content === undefined || content.kind === 'text'
 }
 
+function withoutLineEndings(text: string): string {
+  return text.replace(/\r\n/g, '\n').replace(/\n$/, '')
+}
+
 function FileChanges({
   file,
   sideBySide,
@@ -69,9 +73,19 @@ function FileChanges({
   }
   const before = file.installed?.content ?? ''
   const after = file.latest?.content ?? ''
+  const truncated = file.installed?.truncated || file.latest?.truncated
+  if (file.change === 'modified' && withoutLineEndings(before) === withoutLineEndings(after)) {
+    return (
+      <p className="review-message">
+        {truncated
+          ? 'This file is large, and it only changes after the part that can be shown.'
+          : 'The text is the same. Only line endings change.'}
+      </p>
+    )
+  }
   return (
     <>
-      {file.installed?.truncated || file.latest?.truncated ? (
+      {truncated ? (
         <p className="review-message" role="note">
           This file is large, so only the beginning is compared.
         </p>

@@ -166,6 +166,12 @@ describe('UpdateReview', () => {
     expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled()
   })
 
+  it('explains a file that differs only in its line endings', async () => {
+    const files = [modified('SKILL.md', 'One\r\nTwo\r\n', 'One\nTwo\n')]
+    renderReview(vi.fn().mockResolvedValue([comparison({ files })]))
+    expect(await screen.findByText(/Only line endings change/)).toBeInTheDocument()
+  })
+
   it('does not show the contents of a binary file', async () => {
     const image: ChangedFile = {
       path: 'logo.png',

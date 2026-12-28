@@ -1769,6 +1769,33 @@ fn an_update_reports_the_local_edits_it_overwrites() {
 }
 
 #[test]
+fn files_git_would_convert_are_not_local_edits() {
+    let h = harness();
+    without_default(&h.backend);
+    let source = remote(&["alpha"]);
+    let skill = source.path().join("skills/alpha");
+    fs::write(skill.join("windows.md"), "one\r\ntwo\r\n").unwrap();
+    commit_all(source.path(), "add a file with Windows line endings");
+    let registry = add(&h.backend, source.path());
+    let mirror = h.data.path().join("mirrors").join(&registry.id);
+    run_git(&mirror, &["config", "core.autocrlf", "input"]);
+    h.backend
+        .install(&install_request(&registry, "alpha", &[CLAUDE]))
+        .unwrap();
+    fs::remove_file(skill.join("windows.md")).unwrap();
+    commit_all(source.path(), "remove it");
+    h.backend.sync_registry(&registry.id).unwrap();
+
+    let comparisons = compare(&h, &registry);
+
+    assert_eq!(
+        summary(&comparisons[0]),
+        [("windows.md", FileChange::Removed, false)]
+    );
+    assert_eq!(comparisons[0].local_edits, LocalEdits::None);
+}
+
+#[test]
 fn local_edits_are_unknown_without_the_installed_git_tree() {
     let h = harness();
     let (_source, registry) = updated_git_skill(&h);
