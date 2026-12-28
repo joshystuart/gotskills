@@ -79,7 +79,7 @@ function FileChanges({
       <p className="review-message">
         {truncated
           ? 'This file is large, and it only changes after the part that can be shown.'
-          : 'The text is the same. Only line endings change.'}
+          : 'The text is the same. Only line endings or the final line break change.'}
       </p>
     )
   }
