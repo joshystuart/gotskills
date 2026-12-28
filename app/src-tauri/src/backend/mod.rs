@@ -444,9 +444,7 @@ impl Backend {
                 let reason = match (registry.source, error.reason) {
                     (_, Some(reason)) => reason,
                     (RegistrySource::Local, None) => SyncFailureReason::SnapshotFailed,
-                    (RegistrySource::Git, None) => {
-                        classify_git_error(&redact_git_error(&error.message))
-                    }
+                    (RegistrySource::Git, None) => classify_git_error(&error.message),
                 };
                 record_sync_failure(&conn, &registry.id, marker_status_for(reason))?;
             }
