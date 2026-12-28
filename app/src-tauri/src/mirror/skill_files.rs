@@ -176,7 +176,8 @@ fn walk(
     Ok(())
 }
 
-fn skill_dir_for(
+/// The skill's directory inside its registry's mirror.
+pub(crate) fn skill_dir_for(
     deps: &SkillFilesDeps,
     registry_id: &str,
     folder_name: &str,
@@ -295,21 +296,21 @@ pub fn read_skill_file(
         Err(error) => return Err(error.into()),
     };
 
-    let file_metadata = match fs::metadata(&absolute) {
-        Ok(metadata) => metadata,
-        Err(error) if is_not_found(&error) => return Ok(missing(path)),
-        Err(error) => return Err(error.into()),
-    };
-    if !file_metadata.is_file() {
+    match read_file_content(&absolute, path) {
+        Err(error) if is_not_found(&error) => Ok(missing(path)),
+        result => Ok(result?),
+    }
+}
+
+/// Read the file at `absolute` for display, reported under `path`.
+pub(crate) fn read_file_content(absolute: &Path, path: &str) -> std::io::Result<SkillFileContent> {
+    let metadata = fs::metadata(absolute)?;
+    if !metadata.is_file() {
         return Ok(missing(path));
     }
 
-    let size = file_metadata.len();
-    let buffer = match read_capped(&absolute, size) {
-        Ok(buffer) => buffer,
-        Err(error) if is_not_found(&error) => return Ok(missing(path)),
-        Err(error) => return Err(error.into()),
-    };
+    let size = metadata.len();
+    let buffer = read_capped(absolute, size)?;
 
     if !is_text_filename(basename_of(path)) || buffer.contains(&0) {
         return Ok(SkillFileContent {

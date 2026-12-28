@@ -5,6 +5,7 @@
 //! table is injected through [`agents::AgentDirectory`].
 
 pub mod agents;
+pub mod compare;
 pub mod convert;
 pub mod copy;
 pub mod errors;
@@ -19,6 +20,7 @@ pub mod uninstall;
 mod test_support;
 
 pub use agents::{AgentDirectory, AgentInfo};
+pub use compare::{compare_installs, CompareDeps};
 pub use convert::convert_symlink_installs;
 pub use errors::redact_error;
 pub use install::{

@@ -22,11 +22,11 @@ use crate::backend::registry_menu::{
 use crate::backend::Backend;
 use crate::error::{AppError, AppResult};
 use crate::types::{
-    AddRegistryRequest, AppUpdateState, Appearance, CatalogueSnapshot, FontSize, InstallRequest,
-    InstallResult, ReconcileReport, ReconcileRequest, RegistryMenuAction, RegistryMenuRequest,
-    RegistryRecord, RegistrySyncStatus, SkillFileContent, SkillFileList, SkillFileReadRequest,
-    SkillFileRequest, SyncAllResult, SyncStatus, TargetDetection, Theme, UninstallRequest,
-    UninstallResult, UpdateRegistryRequest,
+    AddRegistryRequest, AppUpdateState, Appearance, CatalogueSnapshot, CompareInstallsRequest,
+    FontSize, InstallComparison, InstallRequest, InstallResult, ReconcileReport, ReconcileRequest,
+    RegistryMenuAction, RegistryMenuRequest, RegistryRecord, RegistrySyncStatus, SkillFileContent,
+    SkillFileList, SkillFileReadRequest, SkillFileRequest, SyncAllResult, SyncStatus,
+    TargetDetection, Theme, UninstallRequest, UninstallResult, UpdateRegistryRequest,
 };
 
 /// The label of the window every command acts on.
@@ -282,6 +282,14 @@ pub async fn read_skill_file(
     request: SkillFileReadRequest,
 ) -> AppResult<SkillFileContent> {
     run(&backend, move |backend| backend.read_skill_file(&request)).await
+}
+
+#[tauri::command]
+pub async fn compare_installs(
+    backend: State<'_, Arc<Backend>>,
+    request: CompareInstallsRequest,
+) -> AppResult<Vec<InstallComparison>> {
+    run(&backend, move |backend| backend.compare_installs(&request)).await
 }
 
 fn menu_error(error: tauri::Error) -> AppError {

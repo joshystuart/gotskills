@@ -20,7 +20,8 @@ function depthOf(path: string): number {
   return path.split('/').length - 1
 }
 
-function isMarkdownPath(path: string): boolean {
+/** Whether a file is shown as rendered markdown. */
+export function isMarkdownPath(path: string): boolean {
   const lower = path.toLowerCase()
   return lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.mdx')
 }

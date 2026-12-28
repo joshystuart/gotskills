@@ -75,6 +75,25 @@ describe('fake backend on the empty seed', () => {
     ).rejects.toThrow('"purple" is not a #rrggbb colour.')
   })
 
+  it('compares an outdated install with the version a later sync brought', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    const added = await api.addRegistry({ url: 'https://github.com/acme/skills' })
+    const targets = ['~/.claude/skills', '~/.agents/skills']
+    const request = { registryId: added.id, folderName: 'code-review', targets }
+    await api.install({ ...request, mirrorRevision: added.syncStatus.revision ?? '' })
+
+    await api.refresh()
+
+    const [comparison, ...others] = await api.compareInstalls(request)
+    expect(others).toEqual([])
+    expect(comparison).toMatchObject({ targets, localEdits: 'none' })
+    expect(comparison.files.map(({ path, change }) => [path, change])).toEqual([
+      ['SKILL.md', 'modified'],
+    ])
+    expect(comparison.files[0].latest?.content).toContain('Suggest a fix for every blocker.')
+    expect(comparison.files[0].installed?.content).not.toContain('Suggest a fix')
+  })
+
   it('installs a skill to the chosen targets and reports it installed there', async () => {
     const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
     const added = await api.addRegistry({ url: 'https://github.com/acme/skills' })

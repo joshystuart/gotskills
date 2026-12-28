@@ -25,6 +25,7 @@ import {
 } from '../../../shared/ipc'
 import { canonicalizeRegistryUrl } from '../../../shared/registryUrl'
 import { shortSha } from '../../../shared/shortSha'
+import { compareFakeInstalls } from './compareFakeInstalls'
 import type { FakeRemote, FakeRemoteVersion, FakeSkill, Seed } from './seeds'
 
 /** The parts of the app that open native UI; demo mode supplies HTML stand-ins. */
@@ -78,6 +79,7 @@ interface FakeInstall {
   folderName: string
   target: string
   provenanceSha: string
+  files: FakeSkill['files']
   installedAt: string
 }
 
@@ -343,7 +345,10 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
         (install) => install.provenanceSha !== skill.provenanceSha
       )
       if (stale.length === 0) continue
-      for (const install of stale) install.provenanceSha = skill.provenanceSha
+      for (const install of stale) {
+        install.provenanceSha = skill.provenanceSha
+        install.files = skill.files
+      }
       result.updated.push({
         folderName: skill.folderName,
         name: skill.name,
@@ -436,6 +441,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
         folderName: seeded.folderName,
         target,
         provenanceSha: skill.provenanceSha,
+        files: skill.files,
         installedAt: seeded.installedAt,
       })
     }
@@ -534,6 +540,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
       )
       if (existing) {
         existing.provenanceSha = skill.provenanceSha
+        existing.files = skill.files
         existing.installedAt = installedAt
       } else {
         installs.push({
@@ -541,6 +548,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
           folderName: req.folderName,
           target,
           provenanceSha: skill.provenanceSha,
+          files: skill.files,
           installedAt,
         })
       }
@@ -689,6 +697,15 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
         kind: 'text',
         content: file.content,
       }
+    },
+    compareInstalls: async (req) => {
+      await wait(latencyMs)
+      const latest = findSkill(req.registryId, req.folderName)
+      if (!latest) throw new Error(`Skill "${req.folderName}" is not in the catalogue`)
+      const requested = req.targets.flatMap((target) =>
+        installsOf(req.registryId, req.folderName).filter((install) => install.target === target)
+      )
+      return compareFakeInstalls(requested, latest.files)
     },
     showRegistryMenu: (req) => nativeUi?.showRegistryMenu(req) ?? Promise.resolve(null),
     chooseRegistryFolder: () => nativeUi?.chooseRegistryFolder() ?? Promise.resolve(null),

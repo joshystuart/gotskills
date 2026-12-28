@@ -92,6 +92,7 @@ const api: RendererApi = {
   syncRegistry: (id) => call('syncRegistry', { id }),
   listSkillFiles: (request) => call('listSkillFiles', { request }),
   readSkillFile: (request) => call('readSkillFile', { request }),
+  compareInstalls: (request) => call('compareInstalls', { request }),
   showRegistryMenu: (request) => call('showRegistryMenu', { request }),
   onSyncStatus: (cb) => subscribe(IpcEvent.syncStatus, cb),
   onCatalogueUpdated: (cb) => subscribe<void>(IpcEvent.catalogueUpdated, () => cb()),

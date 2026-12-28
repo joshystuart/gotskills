@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::mirror::test_support::{commit_all, git as run_git, make_repo, write_skill};
-use crate::types::SyncPhase;
+use crate::types::{FileChange, LocalEdits, SyncPhase};
 
 #[derive(Default)]
 struct Recorder {
@@ -1648,4 +1648,176 @@ fn switching_between_local_and_git_stops_and_restarts_the_watch() {
     let before = current(&h.backend, &registry.id).sync_status.revision;
     fs::write(folder.path().join("skills/alpha/notes.txt"), "local edit").unwrap();
     wait_for_local_revision(&h.backend, &registry.id, &before);
+}
+
+const CLAUDE: &str = "~/.claude/skills";
+const SHARED: &str = "~/.agents/skills";
+
+fn compare(h: &Harness, registry: &RegistryRecord) -> Vec<InstallComparison> {
+    h.backend
+        .compare_installs(&CompareInstallsRequest {
+            registry_id: registry.id.clone(),
+            folder_name: "alpha".into(),
+            targets: vec![CLAUDE.into(), SHARED.into()],
+        })
+        .unwrap()
+}
+
+fn summary(comparison: &InstallComparison) -> Vec<(&str, FileChange, bool)> {
+    comparison
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.change, file.locally_edited))
+        .collect()
+}
+
+fn text(content: &Option<SkillFileContent>) -> Option<&str> {
+    content.as_ref()?.content.as_deref()
+}
+
+/// A Git registry whose `alpha` skill is installed to both targets and then
+/// changed, extended and trimmed upstream.
+fn updated_git_skill(h: &Harness) -> (tempfile::TempDir, RegistryRecord) {
+    without_default(&h.backend);
+    let source = remote(&["alpha"]);
+    let skill = source.path().join("skills/alpha");
+    for name in ["kept.md", "old.md", "metadata.json"] {
+        fs::write(skill.join(name), format!("{name}\n")).unwrap();
+    }
+    std::os::unix::fs::symlink("kept.md", skill.join("linked.md")).unwrap();
+    commit_all(source.path(), "add files");
+    let registry = add(&h.backend, source.path());
+    h.backend
+        .install(&install_request(&registry, "alpha", &[CLAUDE, SHARED]))
+        .unwrap();
+
+    write_skill(
+        source.path(),
+        "skills/alpha",
+        Some("name: alpha\ndescription: changed"),
+    );
+    fs::write(skill.join("new.md"), "new.md\n").unwrap();
+    fs::remove_file(skill.join("old.md")).unwrap();
+    commit_all(source.path(), "change");
+    h.backend.sync_registry(&registry.id).unwrap();
+    (source, registry)
+}
+
+#[test]
+fn compares_an_update_once_for_identical_installs() {
+    let h = harness();
+    let (_source, registry) = updated_git_skill(&h);
+
+    let comparisons = compare(&h, &registry);
+
+    assert_eq!(comparisons.len(), 1);
+    assert_eq!(comparisons[0].targets, [CLAUDE, SHARED]);
+    assert_eq!(comparisons[0].local_edits, LocalEdits::None);
+    assert_eq!(
+        summary(&comparisons[0]),
+        [
+            ("SKILL.md", FileChange::Modified, false),
+            ("new.md", FileChange::Added, false),
+            ("old.md", FileChange::Removed, false),
+        ]
+    );
+    let [changed, added, removed] = comparisons[0].files.as_slice() else {
+        panic!("three files change");
+    };
+    assert!(text(&changed.installed)
+        .unwrap()
+        .contains("alpha description"));
+    assert!(text(&changed.latest)
+        .unwrap()
+        .contains("description: changed"));
+    assert_eq!(
+        (text(&added.installed), text(&added.latest)),
+        (None, Some("new.md\n"))
+    );
+    assert_eq!(
+        (text(&removed.installed), text(&removed.latest)),
+        (Some("old.md\n"), None)
+    );
+}
+
+#[test]
+fn an_update_reports_the_local_edits_it_overwrites() {
+    let h = harness();
+    let (_source, registry) = updated_git_skill(&h);
+    let install = h.home.path().join(".claude/skills/alpha");
+    fs::write(install.join("kept.md"), "my edit\n").unwrap();
+    fs::write(install.join("mine.md"), "my file\n").unwrap();
+    fs::write(install.join(".DS_Store"), "ignored").unwrap();
+
+    let comparisons = compare(&h, &registry);
+
+    assert_eq!(comparisons.len(), 2);
+    let edited = comparisons.iter().find(|c| c.targets == [CLAUDE]).unwrap();
+    assert_eq!(edited.local_edits, LocalEdits::Edited);
+    assert_eq!(
+        summary(edited),
+        [
+            ("SKILL.md", FileChange::Modified, false),
+            ("kept.md", FileChange::Modified, true),
+            ("mine.md", FileChange::Removed, true),
+            ("new.md", FileChange::Added, false),
+            ("old.md", FileChange::Removed, false),
+        ]
+    );
+    let untouched = comparisons.iter().find(|c| c.targets == [SHARED]).unwrap();
+    assert_eq!(untouched.local_edits, LocalEdits::None);
+}
+
+#[test]
+fn local_edits_are_unknown_without_the_installed_git_tree() {
+    let h = harness();
+    let (_source, registry) = updated_git_skill(&h);
+    h.backend
+        .db()
+        .execute(
+            "UPDATE install_record SET content_hash = ?1",
+            ["0123456789012345678901234567890123456789"],
+        )
+        .unwrap();
+
+    let comparisons = compare(&h, &registry);
+
+    assert_eq!(comparisons[0].local_edits, LocalEdits::Unknown);
+    assert!(comparisons[0].files.iter().all(|file| !file.locally_edited));
+}
+
+#[test]
+fn a_local_registry_update_reports_an_edited_install() {
+    let h = harness();
+    without_default(&h.backend);
+    let folder = h.home.path().join("drafts");
+    write_skill(&folder, "alpha", Some("name: alpha\ndescription: Draft"));
+    let registry = h
+        .backend
+        .add_registry(&AddRegistryRequest {
+            url: "~/drafts".into(),
+            branch: None,
+            enabled: None,
+        })
+        .unwrap();
+    h.backend
+        .install(&install_request(&registry, "alpha", &[CLAUDE]))
+        .unwrap();
+    write_skill(&folder, "alpha", Some("name: alpha\ndescription: Changed"));
+    h.backend.sync_registry(&registry.id).unwrap();
+    let install = h.home.path().join(".claude/skills/alpha");
+    fs::write(install.join(".DS_Store"), "ignored").unwrap();
+    assert_eq!(compare(&h, &registry)[0].local_edits, LocalEdits::None);
+
+    fs::write(install.join("mine.md"), "my file\n").unwrap();
+
+    let comparisons = compare(&h, &registry);
+    assert_eq!(comparisons[0].local_edits, LocalEdits::Edited);
+    assert_eq!(
+        summary(&comparisons[0]),
+        [
+            ("SKILL.md", FileChange::Modified, false),
+            ("mine.md", FileChange::Removed, false),
+        ]
+    );
 }

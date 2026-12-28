@@ -757,6 +757,66 @@ describe('App shell', () => {
     })
   })
 
+  it('reviews an update in place of the catalogue, then updates and returns to the skill', async () => {
+    const installed = skill({
+      id: 'alpha',
+      name: 'Alpha',
+      description: 'First skill',
+      latestVersion: 'def5678',
+      perTarget: [
+        { target: '~/.claude/skills', state: 'update-available', installedVersion: 'abc1234' },
+        { target: '~/.agents/skills', state: 'installed', installedVersion: 'def5678' },
+      ],
+    })
+    const compareInstalls = vi.fn().mockResolvedValue([
+      {
+        targets: ['~/.claude/skills'],
+        localEdits: 'none',
+        files: [
+          {
+            path: 'SKILL.md',
+            change: 'modified',
+            locallyEdited: false,
+            installed: { path: 'SKILL.md', sizeBytes: 3, kind: 'text', content: 'Old text' },
+            latest: { path: 'SKILL.md', sizeBytes: 3, kind: 'text', content: 'New text' },
+          },
+        ],
+      },
+    ])
+    const repair = vi.fn().mockResolvedValue({
+      perTarget: [{ target: '~/.claude/skills', outcome: 'installed', method: 'copy', paths: [] }],
+    })
+    const api = fakeApi(syncStatus({ registries: [reg()] }), [installed], {
+      compareInstalls,
+      repair,
+    })
+    render(<App api={api} />)
+    fireEvent.click(await screen.findByText('Alpha'))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Review changes' }))
+    const review = screen.getByRole('region', { name: 'Review changes' })
+    expect(compareInstalls).toHaveBeenCalledWith({
+      registryId: REG,
+      folderName: 'alpha',
+      targets: ['~/.claude/skills'],
+    })
+    expect(screen.getByRole('main', { hidden: true })).not.toBeVisible()
+
+    fireEvent.click(within(review).getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('main')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    const update = within(screen.getByRole('region', { name: 'Review changes' }))
+    await update.findByRole('article', { name: 'Tracked changes' })
+    await act(async () => update.getByRole('button', { name: 'Update' }).click())
+
+    expect(repair).toHaveBeenCalledWith(
+      expect.objectContaining({ folderName: 'alpha', targets: ['~/.claude/skills'] })
+    )
+    expect(screen.queryByRole('region', { name: 'Review changes' })).not.toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Install results' })).toBeInTheDocument()
+  })
+
   it('makes the main button an Update of only the targets that are behind', async () => {
     const skills = [
       skill({
@@ -1792,7 +1852,7 @@ describe('Catalogue table', () => {
       within(actions)
         .getAllByRole('button')
         .map((button) => button.textContent)
-    ).toEqual(['Install to all', 'Remove'])
+    ).toEqual(['Install to all', 'Review changes', 'Remove'])
     await act(async () => {
       within(actions).getByRole('button', { name: 'Install to all' }).click()
     })
@@ -6015,7 +6075,7 @@ describe('Replacing an Installation Collision', () => {
     fireEvent.click(await screen.findByText('Alpha'))
     await screen.findByRole('region', { name: 'On this Mac' })
 
-    expect(mainButtons()).toEqual(['Replace all', 'Remove'])
+    expect(mainButtons()).toEqual(['Replace all', 'Review changes', 'Remove'])
     await act(async () => {
       screen.getByRole('button', { name: 'Replace all' }).click()
     })
