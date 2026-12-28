@@ -273,7 +273,7 @@ mod tests {
     use crate::installer::targets::fixtures::table;
     use crate::installer::test_support::*;
     use crate::installer::uninstall::{uninstall_skill, UninstallDeps};
-    use crate::types::{CollisionOccupant, InstallRequest, UninstallRequest};
+    use crate::types::{CollisionOccupant, InstallRequest, RegistrySource, UninstallRequest};
 
     struct Fixture {
         home: tempfile::TempDir,
@@ -309,6 +309,7 @@ mod tests {
             let deps = InstallDeps {
                 conn: &self.conn,
                 registry_id: REGISTRY,
+                source: RegistrySource::Git,
                 mirror_path: self.mirror.path(),
                 environment: &self.env,
                 current_revision: "rev",

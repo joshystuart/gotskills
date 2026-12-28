@@ -10,14 +10,14 @@ use rusqlite::{Connection, OptionalExtension};
 use crate::env::Environment;
 use crate::error::{AppError, AppResult, Occupant};
 use crate::types::{
-    skill_id, InstallMethod, InstallRecord, InstallRequest, InstallResult, TargetOutcome,
-    TargetResult,
+    skill_id, InstallMethod, InstallRecord, InstallRequest, InstallResult, RegistrySource,
+    TargetOutcome, TargetResult,
 };
 
 use super::copy::{install_copy, is_safe_folder_name};
 use super::errors::redact_error;
 use super::records::{read_occupancy, upsert_install_record};
-use super::skill_tree::SkillTree;
+use super::skill_tree::{Limits, SkillTree};
 use super::targets::target_install_path;
 
 /// Recorded as `cli_version`: the vendored `skills` CLI release whose copy
@@ -30,6 +30,7 @@ pub const REVISION_REFUSED_MESSAGE: &str = "Catalogue changed since you selected
 pub struct InstallDeps<'a> {
     pub conn: &'a Connection,
     pub registry_id: &'a str,
+    pub source: RegistrySource,
     pub mirror_path: &'a Path,
     pub environment: &'a Environment,
     /// Current mirror HEAD SHA (the caller validates it under the mirror lock).
@@ -155,8 +156,9 @@ fn install_one_target(
 
 /// Install a Skill from the local mirror into the requested targets. The caller
 /// holds the mirror lock and supplies the current HEAD revision. A skill with a
-/// link that leaves the mirror is refused before any target is touched. Targets
-/// are otherwise independent: one may fail while others succeed.
+/// link that leaves the mirror, or that is past the [`Limits`], is refused before
+/// any target is touched. Targets are otherwise independent: one may fail while
+/// others succeed.
 pub fn install_skill(deps: &InstallDeps, request: &InstallRequest) -> AppResult<InstallResult> {
     if request.mirror_revision != deps.current_revision {
         return Err(AppError::failed(REVISION_REFUSED_MESSAGE));
@@ -188,7 +190,11 @@ pub fn install_skill(deps: &InstallDeps, request: &InstallRequest) -> AppResult<
             request.folder_name
         )));
     }
-    let skill = SkillTree::resolve(&skill_dir, deps.mirror_path).map_err(|error| {
+    let limits = match deps.source {
+        RegistrySource::Git => Limits::GIT,
+        RegistrySource::Local => Limits::NONE,
+    };
+    let skill = SkillTree::resolve(&skill_dir, deps.mirror_path, limits).map_err(|error| {
         AppError::failed(format!(
             "\"{}\" can't be installed: {error}",
             request.folder_name
@@ -266,6 +272,7 @@ mod tests {
             InstallDeps {
                 conn: &self.conn,
                 registry_id: REGISTRY,
+                source: RegistrySource::Git,
                 mirror_path: self.mirror.path(),
                 environment: &self.env,
                 current_revision: "rev1",
@@ -725,6 +732,59 @@ mod tests {
             assert_eq!(
                 error.message(),
                 format!("\"alpha\" can't be installed: its link {reason}")
+            );
+            assert_eq!(f.installed_files(), ["SKILL.md"]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_whose_links_multiply_past_a_limit_is_refused_and_keeps_the_installed_copy() {
+        use std::os::unix::fs::symlink;
+        type Build = fn(&Path);
+        let doubling: Build = |shared| {
+            for level in 0..15 {
+                let dir = shared.join(level.to_string());
+                fs::create_dir(&dir).unwrap();
+                for name in ["a", "b"] {
+                    symlink(format!("../{}", level + 1), dir.join(name)).unwrap();
+                }
+            }
+            fs::create_dir(shared.join("15")).unwrap();
+        };
+        let repeated_file: Build = |shared| {
+            fs::create_dir(shared.join("0")).unwrap();
+            let file = fs::File::create(shared.join("0/a")).unwrap();
+            file.set_len(200_000_000).unwrap();
+            symlink("a", shared.join("0/b")).unwrap();
+            symlink("a", shared.join("0/c")).unwrap();
+        };
+        let chain: Build = |shared| {
+            for level in 0..300 {
+                let dir = shared.join(level.to_string());
+                fs::create_dir(&dir).unwrap();
+                symlink(format!("../{}", level + 1), dir.join("a")).unwrap();
+            }
+            fs::create_dir(shared.join("300")).unwrap();
+        };
+        for (build, reason) in [
+            (doubling, "it has more than 20,000 files and folders"),
+            (repeated_file, "it is larger than 500 MB"),
+            (chain, "its folders are nested too deeply"),
+        ] {
+            let f = fixture();
+            let request = f.request(&["~/.claude/skills"]);
+            install_skill(&f.deps(), &request).unwrap();
+            let shared = f.mirror.path().join("shared");
+            fs::create_dir(&shared).unwrap();
+            build(&shared);
+            f.link("../../shared/0", "shared");
+
+            let error = install_skill(&f.deps(), &request).expect_err(reason);
+
+            assert_eq!(
+                error.message(),
+                format!("\"alpha\" can't be installed: {reason}")
             );
             assert_eq!(f.installed_files(), ["SKILL.md"]);
         }

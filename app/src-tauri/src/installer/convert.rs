@@ -10,7 +10,7 @@ use crate::error::{AppError, AppResult};
 use crate::types::{InstallMethod, InstallRecord};
 
 use super::records::{read_install_records, read_occupancy, upsert_install_record};
-use super::skill_tree::SkillTree;
+use super::skill_tree::{Limits, SkillTree};
 use super::targets::{target_install_path, SHARED_TARGET};
 
 fn is_symlink(path: &Path) -> bool {
@@ -43,7 +43,7 @@ fn replace_link_with_copy(link: &Path, mirror: &Path) -> AppResult<()> {
         let source = fs::canonicalize(link)?;
         let in_mirror = fs::canonicalize(mirror).is_ok_and(|mirror| source.starts_with(mirror));
         let boundary = if in_mirror { mirror } else { &source };
-        let skill = SkillTree::resolve(&source, boundary)
+        let skill = SkillTree::resolve(&source, boundary, Limits::GIT)
             .map_err(|error| AppError::failed(error.to_string()))?;
         remove_tree(&staging)?;
         skill.copy_to(&staging)?;

@@ -118,6 +118,7 @@ pub fn install_copy(skill: &SkillTree, dest: &Path) -> io::Result<CopyOutcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::installer::skill_tree::Limits;
 
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -125,7 +126,7 @@ mod tests {
     }
 
     fn install(src: &Path, dest: &Path) -> CopyOutcome {
-        let skill = SkillTree::resolve(src, src).unwrap();
+        let skill = SkillTree::resolve(src, src, Limits::GIT).unwrap();
         install_copy(&skill, dest).unwrap()
     }
 

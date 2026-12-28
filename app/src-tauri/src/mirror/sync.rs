@@ -517,6 +517,7 @@ mod tests {
             &InstallDeps {
                 conn: &fx.conn,
                 registry_id: &fx.config.registry_id,
+                source: fx.config.source,
                 mirror_path: &fx.config.mirror_path,
                 environment: &environment,
                 current_revision: &synced.revision,

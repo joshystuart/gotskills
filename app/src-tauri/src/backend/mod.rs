@@ -814,7 +814,7 @@ impl Backend {
         only_update_available: bool,
     ) -> AppResult<Option<InstallResult>> {
         let id = &request.registry_id;
-        {
+        let source = {
             let conn = self.db();
             let registry = get_registry(&conn, id)?
                 .ok_or_else(|| AppError::failed(format!("Registry \"{id}\" is not configured")))?;
@@ -835,7 +835,8 @@ impl Backend {
                     "This registry snapshot is stale after a failed sync. Acknowledge staleness to proceed.",
                 ));
             }
-        }
+            registry.source
+        };
         let mirror_path = self.paths.mirror(id);
         let current_revision = self.snapshot_revision(id)?;
         let mut request = request.clone();
@@ -872,6 +873,7 @@ impl Backend {
                 &InstallDeps {
                     conn: &conn,
                     registry_id: &request.registry_id,
+                    source,
                     mirror_path: &mirror_path,
                     environment: &self.environment,
                     current_revision: &current_revision,

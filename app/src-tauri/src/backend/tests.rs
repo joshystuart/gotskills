@@ -1205,6 +1205,39 @@ fn local_installs_use_pinned_snapshots_and_auto_update_changed_content() {
 }
 
 #[test]
+fn a_local_registry_skill_is_not_held_to_the_git_limits() {
+    let h = harness();
+    without_default(&h.backend);
+    let folder = h.home.path().join("drafts");
+    write_skill(
+        &folder,
+        "alpha",
+        Some("name: alpha\ndescription: Alpha skill"),
+    );
+    let nested: PathBuf = std::iter::repeat_n("n".repeat(100), 6).collect();
+    fs::create_dir_all(folder.join("alpha").join(&nested)).unwrap();
+    let registry = h
+        .backend
+        .add_registry(&AddRegistryRequest {
+            url: "~/drafts".into(),
+            branch: None,
+            enabled: None,
+        })
+        .unwrap();
+
+    h.backend
+        .install(&install_request(&registry, "alpha", &["~/.agents/skills"]))
+        .unwrap();
+
+    assert!(h
+        .home
+        .path()
+        .join(".agents/skills/alpha")
+        .join(nested)
+        .is_dir());
+}
+
+#[test]
 fn local_identity_and_folder_guards_use_real_paths() {
     let h = harness();
     without_default(&h.backend);

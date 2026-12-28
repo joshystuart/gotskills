@@ -7,9 +7,34 @@ use std::path::{Path, PathBuf};
 
 use super::copy::{copy_file, is_excluded};
 
-/// Why a skill's links are refused. Names the link, never what it points to.
+/// How much a skill may hold once its links are followed.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    entries: usize,
+    bytes: u64,
+    path_length: usize,
+}
+
+impl Limits {
+    /// For skills from a Git registry, where a few nested links can multiply a
+    /// small repository without end. The largest real skills hold about 5,000
+    /// files and 100 MB.
+    pub const GIT: Limits = Limits {
+        entries: 20_000,
+        bytes: 500_000_000,
+        path_length: 512,
+    };
+    /// For a Local Registry, whose folder is the user's own.
+    pub const NONE: Limits = Limits {
+        entries: usize::MAX,
+        bytes: u64::MAX,
+        path_length: usize::MAX,
+    };
+}
+
+/// Why a skill is refused. Names a refused link, never what it points to.
 #[derive(Debug, thiserror::Error)]
-pub enum LinkError {
+pub enum RefusedSkill {
     #[error("its folder links outside the repository's files")]
     FolderOutside,
     #[error("its link \"{0}\" points outside the repository's files")]
@@ -18,6 +43,12 @@ pub enum LinkError {
     Loop(String),
     #[error("its link \"{0}\" can't be resolved")]
     Unresolvable(String),
+    #[error("it has more than 20,000 files and folders")]
+    TooMany,
+    #[error("it is larger than 500 MB")]
+    TooLarge,
+    #[error("its folders are nested too deeply")]
+    TooDeep,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -37,15 +68,22 @@ pub struct SkillTree {
 impl SkillTree {
     /// Resolve the skill at `skill_dir`. Every link in it must resolve inside
     /// `boundary` but not inside its `.git` folder. Broken links are left out.
-    pub fn resolve(skill_dir: &Path, boundary: &Path) -> Result<Self, LinkError> {
+    pub fn resolve(
+        skill_dir: &Path,
+        boundary: &Path,
+        limits: Limits,
+    ) -> Result<Self, RefusedSkill> {
         let mut walker = Walker {
             boundary: fs::canonicalize(boundary)?,
+            limits,
+            visited: 0,
+            bytes: 0,
             open: Vec::new(),
             entries: Vec::new(),
         };
         let root = fs::canonicalize(skill_dir)?;
         if !walker.allows(&root) {
-            return Err(LinkError::FolderOutside);
+            return Err(RefusedSkill::FolderOutside);
         }
         walker.walk(root, Path::new(""), false)?;
         Ok(SkillTree {
@@ -72,6 +110,9 @@ impl SkillTree {
 
 struct Walker {
     boundary: PathBuf,
+    limits: Limits,
+    visited: usize,
+    bytes: u64,
     open: Vec<PathBuf>,
     entries: Vec<Entry>,
 }
@@ -86,7 +127,12 @@ impl Walker {
         })
     }
 
-    fn walk(&mut self, dir: PathBuf, relative_dir: &Path, excluded: bool) -> Result<(), LinkError> {
+    fn walk(
+        &mut self,
+        dir: PathBuf,
+        relative_dir: &Path,
+        excluded: bool,
+    ) -> Result<(), RefusedSkill> {
         let listing = fs::read_dir(&dir)?;
         self.open.push(dir);
         for entry in listing {
@@ -103,7 +149,9 @@ impl Walker {
             if !self.allows(&real) {
                 continue;
             }
-            let is_dir = real.is_dir();
+            let metadata = fs::metadata(&real)?;
+            self.count(&relative, &metadata)?;
+            let is_dir = metadata.is_dir();
             let excluded = excluded || is_excluded(&entry.file_name().to_string_lossy(), is_dir);
             if !excluded {
                 self.entries.push(Entry {
@@ -119,16 +167,33 @@ impl Walker {
         Ok(())
     }
 
-    fn resolve_link(&self, link: &Path, relative: &Path) -> Result<Option<PathBuf>, LinkError> {
+    fn count(&mut self, relative: &Path, metadata: &fs::Metadata) -> Result<(), RefusedSkill> {
+        self.visited += 1;
+        if metadata.is_file() {
+            self.bytes += metadata.len();
+        }
+        if self.visited > self.limits.entries {
+            return Err(RefusedSkill::TooMany);
+        }
+        if self.bytes > self.limits.bytes {
+            return Err(RefusedSkill::TooLarge);
+        }
+        if relative.as_os_str().len() > self.limits.path_length {
+            return Err(RefusedSkill::TooDeep);
+        }
+        Ok(())
+    }
+
+    fn resolve_link(&self, link: &Path, relative: &Path) -> Result<Option<PathBuf>, RefusedSkill> {
         let name = || relative.to_string_lossy().into_owned();
         match fs::canonicalize(link) {
-            Ok(real) if !self.allows(&real) => Err(LinkError::Outside(name())),
+            Ok(real) if !self.allows(&real) => Err(RefusedSkill::Outside(name())),
             Ok(real) if self.open.iter().any(|dir| dir.starts_with(&real)) => {
-                Err(LinkError::Loop(name()))
+                Err(RefusedSkill::Loop(name()))
             }
             Ok(real) => Ok(Some(real)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err(LinkError::Unresolvable(name())),
+            Err(_) => Err(RefusedSkill::Unresolvable(name())),
         }
     }
 }
