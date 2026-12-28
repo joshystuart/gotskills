@@ -17,7 +17,7 @@ use crate::types::{
 use super::copy::{install_copy, is_safe_folder_name};
 use super::errors::redact_error;
 use super::records::{read_occupancy, upsert_install_record};
-use super::skill_tree::{Limits, SkillTree};
+use super::skill_tree::{resolve_from_mirror, SkillTree};
 use super::targets::target_install_path;
 
 /// Recorded as `cli_version`: the vendored `skills` CLI release whose copy
@@ -155,10 +155,9 @@ fn install_one_target(
 }
 
 /// Install a Skill from the local mirror into the requested targets. The caller
-/// holds the mirror lock and supplies the current HEAD revision. A skill with a
-/// link that leaves the mirror, or that is past the [`Limits`], is refused before
-/// any target is touched. Targets are otherwise independent: one may fail while
-/// others succeed.
+/// holds the mirror lock and supplies the current HEAD revision. A skill whose
+/// links leave the mirror, or that is too large, is refused before any target is
+/// touched. Targets are otherwise independent: one may fail while others succeed.
 pub fn install_skill(deps: &InstallDeps, request: &InstallRequest) -> AppResult<InstallResult> {
     if request.mirror_revision != deps.current_revision {
         return Err(AppError::failed(REVISION_REFUSED_MESSAGE));
@@ -190,16 +189,12 @@ pub fn install_skill(deps: &InstallDeps, request: &InstallRequest) -> AppResult<
             request.folder_name
         )));
     }
-    let limits = match deps.source {
-        RegistrySource::Git => Limits::GIT,
-        RegistrySource::Local => Limits::NONE,
-    };
-    let skill = SkillTree::resolve(&skill_dir, deps.mirror_path, limits).map_err(|error| {
-        AppError::failed(format!(
-            "\"{}\" can't be installed: {error}",
-            request.folder_name
-        ))
-    })?;
+    let skill = resolve_from_mirror(
+        deps.source,
+        deps.mirror_path,
+        &skill_dir,
+        &request.folder_name,
+    )?;
 
     let installed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
     let mut per_target = Vec::new();

@@ -11,9 +11,12 @@ use crate::error::AppResult;
 use crate::mirror::git_exec::{git, git_bytes, GitError};
 use crate::mirror::local::skill_content_hash;
 use crate::mirror::skill_files::read_file_content;
-use crate::types::{ChangedFile, FileChange, InstallComparison, InstallRecord, LocalEdits};
+use crate::types::{
+    ChangedFile, FileChange, InstallComparison, InstallRecord, LocalEdits, RegistrySource,
+};
 
 use super::copy::is_excluded;
+use super::skill_tree::resolve_from_mirror;
 use super::targets::target_install_path;
 
 const HASH_BATCH: usize = 200;
@@ -21,15 +24,17 @@ const HASH_BATCH: usize = 200;
 /// Inputs of [`compare_installs`].
 pub struct CompareDeps<'a> {
     pub environment: &'a Environment,
+    pub source: RegistrySource,
     pub mirror_path: &'a Path,
     /// The skill's directory inside the mirror.
     pub skill_dir: &'a Path,
+    pub folder_name: &'a str,
 }
 
 type Files = BTreeMap<String, PathBuf>;
 
-/// The files an install of `dir` would contain, by relative POSIX path.
-fn installable_files(dir: &Path, prefix: &str, files: &mut Files) -> io::Result<()> {
+/// The files in the installed copy at `dir`, by relative POSIX path.
+fn installed_files(dir: &Path, prefix: &str, files: &mut Files) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -43,7 +48,7 @@ fn installable_files(dir: &Path, prefix: &str, files: &mut Files) -> io::Result<
         }
         let path = format!("{prefix}{name}");
         if metadata.is_dir() {
-            installable_files(&entry.path(), &format!("{path}/"), files)?;
+            installed_files(&entry.path(), &format!("{path}/"), files)?;
         } else {
             files.insert(path, entry.path());
         }
@@ -157,7 +162,7 @@ fn compare_install(
     let install_dir =
         target_install_path(&deps.environment.home, &record.target, &record.folder_name);
     let mut installed = Files::new();
-    installable_files(&install_dir, "", &mut installed)?;
+    installed_files(&install_dir, "", &mut installed)?;
 
     let edited_paths = if has_local_hash(record) {
         None
@@ -211,13 +216,22 @@ fn compare_install(
 }
 
 /// What updating changes in each recorded install, with targets that would
-/// change in the same way reported together.
+/// change in the same way reported together. A skill that an install would
+/// refuse is refused here too, before any of its files are read.
 pub fn compare_installs(
     deps: &CompareDeps,
     records: &[InstallRecord],
 ) -> AppResult<Vec<InstallComparison>> {
-    let mut latest = Files::new();
-    installable_files(deps.skill_dir, "", &mut latest)?;
+    let skill = resolve_from_mirror(
+        deps.source,
+        deps.mirror_path,
+        deps.skill_dir,
+        deps.folder_name,
+    )?;
+    let latest: Files = skill
+        .files()
+        .map(|(relative, real)| (relative.to_string_lossy().into_owned(), real.to_path_buf()))
+        .collect();
     let mut comparisons: Vec<InstallComparison> = Vec::new();
     for record in records {
         let comparison = compare_install(deps, &latest, record)?;

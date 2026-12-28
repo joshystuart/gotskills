@@ -1977,3 +1977,29 @@ fn a_local_registry_update_reports_an_edited_install() {
         ]
     );
 }
+
+#[test]
+fn reviewing_an_update_never_reads_files_from_outside_the_mirror() {
+    let h = harness();
+    without_default(&h.backend);
+    let secret = h.home.path().join("id_rsa");
+    fs::write(&secret, "private key").unwrap();
+    let source = remote(&["alpha"]);
+    let registry = add(&h.backend, source.path());
+    h.backend
+        .install(&install_request(&registry, "alpha", &[CLAUDE]))
+        .unwrap();
+    commit_link(source.path(), &secret, "skills/alpha/notes.txt");
+    h.backend.sync_registry(&registry.id).unwrap();
+
+    let review = h.backend.compare_installs(&CompareInstallsRequest {
+        registry_id: registry.id.clone(),
+        folder_name: "alpha".into(),
+        targets: vec![CLAUDE.into()],
+    });
+
+    assert_eq!(
+        review.unwrap_err().message(),
+        "\"alpha\" can't be installed: its link \"notes.txt\" points outside the repository's files"
+    );
+}

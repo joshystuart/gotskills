@@ -1218,8 +1218,10 @@ impl Backend {
         request: &CompareInstallsRequest,
     ) -> AppResult<Vec<InstallComparison>> {
         let mirror_path = self.paths.mirror(&request.registry_id);
-        let (skill_dir, records) = {
+        let (source, skill_dir, records) = {
             let conn = self.db();
+            let registry = get_registry(&conn, &request.registry_id)?
+                .ok_or_else(|| AppError::not_found("Registry not found"))?;
             let mirror_path_for = |id: &str| self.paths.mirror(id);
             let files = SkillFilesDeps {
                 conn: &conn,
@@ -1234,7 +1236,7 @@ impl Backend {
                     target: None,
                 },
             )?;
-            (skill_dir, records)
+            (registry.source, skill_dir, records)
         };
         let requested: Vec<_> = request
             .targets
@@ -1245,8 +1247,10 @@ impl Backend {
         compare_installs(
             &CompareDeps {
                 environment: &self.environment,
+                source,
                 mirror_path: &mirror_path,
                 skill_dir: &skill_dir,
+                folder_name: &request.folder_name,
             },
             &requested,
         )

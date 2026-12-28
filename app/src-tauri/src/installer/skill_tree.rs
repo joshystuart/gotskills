@@ -5,6 +5,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::error::{AppError, AppResult};
+use crate::types::RegistrySource;
+
 use super::copy::{copy_file, is_excluded};
 
 /// How much a skill may hold once its links are followed.
@@ -56,6 +59,7 @@ pub enum RefusedSkill {
 struct Entry {
     real: PathBuf,
     relative: PathBuf,
+    is_dir: bool,
 }
 
 /// The files and folders a skill installs, each by its real path. Copying never
@@ -97,15 +101,39 @@ impl SkillTree {
         fs::create_dir_all(dest)?;
         for entry in &self.entries {
             let to = dest.join(&entry.relative);
-            let metadata = fs::metadata(&entry.real)?;
-            if metadata.is_dir() {
+            if entry.is_dir {
                 fs::create_dir_all(&to)?;
             } else {
-                copy_file(&entry.real, &to, &metadata)?;
+                copy_file(&entry.real, &to, &fs::metadata(&entry.real)?)?;
             }
         }
         Ok(())
     }
+
+    /// The files, without folders, as skill-relative and real paths.
+    pub fn files(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        self.entries
+            .iter()
+            .filter(|entry| !entry.is_dir)
+            .map(|entry| (entry.relative.as_path(), entry.real.as_path()))
+    }
+}
+
+/// What a registry installs for the skill at `skill_dir` in its mirror, or the
+/// user-facing reason it is refused.
+pub fn resolve_from_mirror(
+    source: RegistrySource,
+    mirror_path: &Path,
+    skill_dir: &Path,
+    folder_name: &str,
+) -> AppResult<SkillTree> {
+    let limits = match source {
+        RegistrySource::Git => Limits::GIT,
+        RegistrySource::Local => Limits::NONE,
+    };
+    SkillTree::resolve(skill_dir, mirror_path, limits).map_err(|refused| {
+        AppError::failed(format!("\"{folder_name}\" can't be installed: {refused}"))
+    })
 }
 
 struct Walker {
@@ -157,6 +185,7 @@ impl Walker {
                 self.entries.push(Entry {
                     real: real.clone(),
                     relative: relative.clone(),
+                    is_dir,
                 });
             }
             if is_dir {
