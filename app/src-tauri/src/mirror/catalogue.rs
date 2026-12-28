@@ -3,6 +3,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+use crate::app_settings::get_scan_skills;
 use crate::db::SyncMarkerStatus;
 use crate::error::AppResult;
 use crate::registries::{
@@ -10,9 +11,11 @@ use crate::registries::{
     StoredRegistry,
 };
 use crate::short_sha::short_sha;
+use crate::skill_scan::store::read_scans;
 use crate::types::{
     skill_id, CatalogueSnapshot, CatalogueSyncPhase, InstallRecord, PerTargetState, ReconcileEntry,
-    ReconcileReport, RegistrySyncStatus, SkillSummary, SyncFailureReason, SyncPhase, SyncStatus,
+    ReconcileReport, RegistrySyncStatus, SkillScan, SkillSummary, SyncFailureReason, SyncPhase,
+    SyncStatus,
 };
 
 /// Record a failed sync for one registry without clearing its last-good
@@ -289,6 +292,12 @@ pub fn read_catalogue(
         }
     }
 
+    let mut scans = if get_scan_skills(conn) {
+        Some(read_scans(conn)?)
+    } else {
+        None
+    };
+
     let empty_records = HashMap::new();
     let skills = included
         .into_iter()
@@ -307,7 +316,14 @@ pub fn read_catalogue(
                         .copied()
                         .unwrap_or(0)
                         > 1;
+                let scan = match &mut scans {
+                    Some(scans) => scans
+                        .remove(&(row.registry_id.clone(), row.folder_name.clone()))
+                        .unwrap_or(SkillScan::Pending),
+                    None => SkillScan::Off,
+                };
                 SkillSummary {
+                    scan,
                     id: skill_id(&row.registry_id, &row.folder_name),
                     registry_label: by_id
                         .get(row.registry_id.as_str())

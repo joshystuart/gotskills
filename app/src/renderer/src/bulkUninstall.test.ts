@@ -17,6 +17,7 @@ function skill(id: string, perTarget: SkillSummary['perTarget']): SkillSummary {
     stale: false,
     orphaned: false,
     softDeleted: false,
+    scan: { state: 'pending' },
     perTarget,
   }
 }

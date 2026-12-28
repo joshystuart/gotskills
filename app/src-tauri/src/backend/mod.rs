@@ -29,9 +29,11 @@ use crate::env::{DataPaths, Environment};
 use crate::error::{AppError, AppResult};
 use crate::installer::{
     compare_installs, convert_symlink_installs, detect_install_targets, install_skill,
-    move_to_trash, read_install_records, reconcile, redact_error, supported_agents,
-    target_install_path, telemetry_targets, uninstall_skill, AgentInfo, CompareDeps, InstallDeps,
-    InstallRecordFilter, MirrorMutex, ReconcileDeps, UninstallDeps, REVISION_REFUSED_MESSAGE,
+    move_to_trash, read_install_records, reconcile, redact_error,
+    skill_tree::{RefusedSkill, SkillTree},
+    supported_agents, target_install_path, telemetry_targets, uninstall_skill, AgentInfo,
+    CompareDeps, InstallDeps, InstallRecordFilter, MirrorMutex, ReconcileDeps, UninstallDeps,
+    REVISION_REFUSED_MESSAGE,
 };
 use crate::mirror::catalogue::{
     aggregate_sync_status, read_catalogue, record_sync_failure, registry_sync_status_from_marker,
@@ -50,6 +52,11 @@ use crate::registries::{
     UpdateRegistryFields,
 };
 use crate::registry_url::canonicalize_registry_url;
+use crate::skill_scan::{
+    scan_skill,
+    store::{save_scan, skills_to_scan},
+    ScannedFiles,
+};
 use crate::telemetry::TelemetryEventType;
 use crate::telemetry::{
     begin_install_lifecycle, complete_install_lifecycle, read_skill_telemetry_dimensions,
@@ -409,9 +416,66 @@ impl Backend {
             self.runtime().syncing.insert(registry.id.clone());
             self.emit_status();
             let outcome = self.sync_locked(registry);
+            if matches!(&outcome, Ok((status, _)) if status.phase == SyncPhase::Synced) {
+                self.scan_snapshot(registry);
+            }
             self.runtime().syncing.remove(&registry.id);
             outcome
         })
+    }
+
+    /// Scan every skill in a registry's snapshot that has no current result. The
+    /// caller holds the registry's mirror lock. A scan that can't be saved is
+    /// left for the next sync, because it must never fail this one.
+    fn scan_snapshot(&self, registry: &StoredRegistry) {
+        if let Err(error) = self.try_scan_snapshot(registry) {
+            eprintln!("[skill scan] {}: {error}", registry.id);
+        }
+    }
+
+    fn try_scan_snapshot(&self, registry: &StoredRegistry) -> AppResult<()> {
+        if !self.get_scan_skills() {
+            return Ok(());
+        }
+        let revision = self.snapshot_revision(&registry.id)?;
+        let listed = get_marker(&self.db(), &registry.id)?;
+        if listed.and_then(|marker| marker.last_sync_revision).as_ref() != Some(&revision) {
+            return Ok(());
+        }
+        let mirror_path = self.paths.mirror(&registry.id);
+        let skills = skills_to_scan(&self.db(), &registry.id)?;
+        for skill in skills {
+            if !self.get_scan_skills() {
+                break;
+            }
+            let skill_dir = skill_dir_for(
+                &SkillFilesDeps {
+                    conn: &self.db(),
+                    mirror_path_for: &|id| self.paths.mirror(id),
+                },
+                &registry.id,
+                &skill.folder_name,
+            )?;
+            let (scan, has_links) =
+                match SkillTree::from_mirror(registry.source, &mirror_path, &skill_dir) {
+                    Ok(tree) => (scan_skill(&tree, &skill.content_hash), tree.has_links()),
+                    Err(RefusedSkill::Io(_)) => (ScannedFiles::failed(&skill.content_hash), true),
+                    Err(_) => continue,
+                };
+            let linked_revision = has_links.then_some(revision.as_str());
+            save_scan(&self.db(), &registry.id, &skill, linked_revision, &scan)?;
+        }
+        Ok(())
+    }
+
+    /// Scan the current snapshot of every enabled registry, without a sync.
+    fn scan_enabled_registries(&self) {
+        let registries = list_registries(&self.db(), false).unwrap_or_default();
+        for registry in registries.iter().filter(|registry| registry.enabled) {
+            self.mirror_mutex(&registry.id)
+                .run_exclusive(|| self.scan_snapshot(registry));
+            self.events.catalogue_updated();
+        }
     }
 
     fn sync_locked(&self, registry: &StoredRegistry) -> AppResult<(RegistrySyncStatus, bool)> {
@@ -1262,6 +1326,24 @@ impl Backend {
 
     pub fn set_sync_concurrency(&self, concurrency: usize) -> AppResult<()> {
         Ok(app_settings::set_sync_concurrency(&self.db(), concurrency)?)
+    }
+
+    pub fn get_scan_skills(&self) -> bool {
+        app_settings::get_scan_skills(&self.db())
+    }
+
+    /// Turn scanning on or off. Turning it on scans every enabled registry in
+    /// the background; results that are still current are kept.
+    pub fn set_scan_skills(&self, enabled: bool) -> AppResult<()> {
+        app_settings::set_scan_skills(&self.db(), enabled)?;
+        self.events.catalogue_updated();
+        if enabled {
+            let backend = Backend {
+                inner: Arc::clone(&self.inner),
+            };
+            std::thread::spawn(move || backend.scan_enabled_registries());
+        }
+        Ok(())
     }
 
     pub fn get_auto_download_app_updates(&self) -> bool {

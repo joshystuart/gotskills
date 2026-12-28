@@ -4,6 +4,7 @@ import type {
   InstallTargetId,
   InstallTargetStatus,
   RegistrySource,
+  SkillFinding,
   SupportedAgent,
 } from '../../../shared/ipc'
 
@@ -17,6 +18,8 @@ export interface FakeSkill {
   /** ISO-8601 date of that commit. */
   updatedAt: string
   files: { path: string; content: string }[]
+  /** What a scan of the Skill finds; nothing when omitted. */
+  findings?: SkillFinding[]
 }
 
 /** A repository or folder that `addRegistry` can reach, and the Registry it becomes. */
@@ -112,6 +115,8 @@ function skill(
 const acmeSkill = skill.bind(null, ACME_UPDATED_AT)
 const mySkill = skill.bind(null, MY_SKILLS_UPDATED_AT)
 
+const INSTALL_UV = 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+
 const CODE_REVIEW_DESCRIPTION = 'Review a change against the Acme style guide and flag risky edits.'
 
 const codeReviewSteps = [
@@ -192,13 +197,27 @@ const acmeSkills: FakeRemote = {
       '0718293a4b5c6d7e8f9012345678912ab3c4d5e6',
       'Flag table locks, missing indexes and destructive migrations.'
     ),
-    acmeSkill(
-      'onboarding',
-      'Onboarding Guide',
-      'Answer a new starter’s questions about Acme’s repositories and tools.',
-      '18293a4b5c6d7e8f9012345678912ab3c4d5e6f7',
-      'Point to the right repository, owner and doc for each question.'
-    ),
+    {
+      ...acmeSkill(
+        'onboarding',
+        'Onboarding Guide',
+        'Answer a new starter’s questions about Acme’s repositories and tools.',
+        '18293a4b5c6d7e8f9012345678912ab3c4d5e6f7',
+        `Point to the right repository, owner and doc for each question.\n\n${INSTALL_UV}`
+      ),
+      findings: [
+        {
+          fingerprint: '5a0f3c7e',
+          severity: 'low',
+          title: 'Downloads and runs a script',
+          explanation: 'Runs the official uv installer.',
+          path: 'SKILL.md',
+          line: 10,
+          excerpt: INSTALL_UV,
+          address: 'https://astral.sh/uv/install.sh',
+        },
+      ],
+    },
   ],
 }
 

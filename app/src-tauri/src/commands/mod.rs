@@ -155,6 +155,16 @@ pub async fn set_sync_concurrency(
 }
 
 #[tauri::command]
+pub async fn get_scan_skills(backend: State<'_, Arc<Backend>>) -> AppResult<bool> {
+    run(&backend, |backend| Ok(backend.get_scan_skills())).await
+}
+
+#[tauri::command]
+pub async fn set_scan_skills(backend: State<'_, Arc<Backend>>, enabled: bool) -> AppResult<()> {
+    run(&backend, move |backend| backend.set_scan_skills(enabled)).await
+}
+
+#[tauri::command]
 pub async fn get_appearance(backend: State<'_, Arc<Backend>>) -> AppResult<Appearance> {
     run(&backend, |backend| Ok(backend.get_appearance())).await
 }

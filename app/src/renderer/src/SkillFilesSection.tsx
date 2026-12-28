@@ -1,13 +1,21 @@
 import { useEffect, useState, type JSX } from 'react'
+import { FileSource } from './FileSource'
 import { MarkdownFileView } from './MarkdownFileView'
 import type { RendererApi, SkillFileContent, SkillFileEntry, SkillSummary } from '../../shared/ipc'
 import { skillFilesSectionTestIds as testIds } from './SkillFilesSection.testIds'
+
+/** The file shown in place of the list, with a line to mark when a finding opened it. */
+export interface OpenFile {
+  path: string
+  line?: number
+}
 
 interface SkillFilesSectionProps {
   api: RendererApi
   skill: SkillSummary
   installedOnly: boolean
-  onFileOpenChange: (open: boolean) => void
+  openFile: OpenFile | null
+  onOpenFile: (file: OpenFile | null) => void
 }
 
 export function formatFileSize(sizeBytes: number): string {
@@ -30,23 +38,18 @@ export function SkillFilesSection({
   api,
   skill,
   installedOnly,
-  onFileOpenChange,
+  openFile,
+  onOpenFile,
 }: SkillFilesSectionProps): JSX.Element {
   const [files, setFiles] = useState<SkillFileEntry[] | null>(null)
   const [unavailable, setUnavailable] = useState(false)
-  const [selected, setSelected] = useState<SkillFileEntry | null>(null)
   const [content, setContent] = useState<SkillFileContent | null>(null)
-
-  useEffect(() => {
-    onFileOpenChange(selected !== null)
-  }, [selected, onFileOpenChange])
+  const openPath = openFile?.path
 
   useEffect(() => {
     let live = true
     setFiles(null)
     setUnavailable(false)
-    setSelected(null)
-    setContent(null)
     api
       .listSkillFiles({ registryId: skill.registryId, folderName: skill.folderName })
       .then((list) => {
@@ -66,27 +69,29 @@ export function SkillFilesSection({
   }, [api, skill.registryId, skill.folderName])
 
   useEffect(() => {
-    if (selected === null) return
+    if (openPath === undefined) return
     let live = true
-    setContent(null)
     api
       .readSkillFile({
         registryId: skill.registryId,
         folderName: skill.folderName,
-        path: selected.path,
+        path: openPath,
       })
       .then((result) => {
         if (live) setContent(result)
       })
       .catch(() => {
-        if (live) setContent({ path: selected.path, sizeBytes: 0, kind: 'missing' })
+        if (live) setContent({ path: openPath, sizeBytes: 0, kind: 'missing' })
       })
     return () => {
       live = false
+      setContent(null)
     }
-  }, [api, skill.registryId, skill.folderName, selected])
+  }, [api, skill.registryId, skill.folderName, openPath])
 
-  if (selected !== null) {
+  if (openFile !== null) {
+    const listed = files?.find((file) => file.path === openFile.path)
+    const sizeBytes = listed?.sizeBytes ?? content?.sizeBytes
     return (
       <section className="skill-files" aria-label="Files">
         <div className="skill-file-viewer-header">
@@ -94,12 +99,14 @@ export function SkillFilesSection({
             type="button"
             className="skill-file-back"
             data-testid={testIds.backButton}
-            onClick={() => setSelected(null)}
+            onClick={() => onOpenFile(null)}
           >
             Back to files
           </button>
-          <span className="skill-file-path mono">{selected.path}</span>
-          <span className="skill-file-size">{formatFileSize(selected.sizeBytes)}</span>
+          <span className="skill-file-path mono">{openFile.path}</span>
+          {sizeBytes === undefined ? null : (
+            <span className="skill-file-size">{formatFileSize(sizeBytes)}</span>
+          )}
         </div>
         {content === null ? (
           <p className="skill-files-loading">Loading file…</p>
@@ -114,10 +121,10 @@ export function SkillFilesSection({
                 File truncated — this preview shows only the beginning of the file.
               </p>
             ) : null}
-            {isMarkdownPath(selected.path) ? (
-              <MarkdownFileView source={content.content ?? ''} />
+            {isMarkdownPath(openFile.path) ? (
+              <MarkdownFileView source={content.content ?? ''} line={openFile.line} />
             ) : (
-              <pre className="skill-file-source">{content.content}</pre>
+              <FileSource source={content.content ?? ''} line={openFile.line} />
             )}
           </>
         )}
@@ -151,7 +158,7 @@ export function SkillFilesSection({
                 type="button"
                 className="skill-file-open"
                 data-testid={testIds.fileRow(file.path)}
-                onClick={() => setSelected(file)}
+                onClick={() => onOpenFile({ path: file.path })}
               >
                 <span className="skill-file-path mono">{file.path}</span>
                 <span className="skill-file-meta">

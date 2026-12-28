@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult};
+use crate::installer::skill_tree::is_repository_file;
 use crate::types::{
     SkillFileContent, SkillFileEntry, SkillFileKind, SkillFileList, SkillFileReadRequest,
     SkillFileRequest, SkillFileUnavailable,
@@ -103,25 +104,27 @@ fn is_confined(real: &Path, root: &Path) -> bool {
     real.starts_with(root)
 }
 
-/// Resolve a skill-relative POSIX path to an absolute path confined to the skill
-/// directory. Returns `None` when the path escapes (`..`, absolute or symlink).
-fn resolve_confined(skill_dir: &Path, relative_posix: &str) -> std::io::Result<Option<PathBuf>> {
+/// Resolve a skill-relative POSIX path to an absolute path. Returns `None` for a
+/// path that leaves the skill (`..` or absolute) and for a link that leaves the
+/// registry's mirror. A link to elsewhere in the mirror is installed as the file
+/// it leads to, so it can be read.
+fn resolve_confined(
+    mirror_root: &Path,
+    skill_dir: &Path,
+    relative_posix: &str,
+) -> std::io::Result<Option<PathBuf>> {
     if relative_posix.is_empty()
         || relative_posix.starts_with('/')
         || relative_posix.split('/').any(|part| part == "..")
     {
         return Ok(None);
     }
-    let root = fs::canonicalize(skill_dir)?;
+    let mirror = fs::canonicalize(mirror_root)?;
     let absolute = relative_posix
         .split('/')
-        .fold(root.clone(), |path, part| path.join(part));
+        .fold(fs::canonicalize(skill_dir)?, |path, part| path.join(part));
     match fs::canonicalize(&absolute) {
-        Ok(real) => Ok(if is_confined(&real, &root) {
-            Some(real)
-        } else {
-            None
-        }),
+        Ok(real) => Ok(is_repository_file(&real, &mirror).then_some(real)),
         Err(_) => Ok(Some(absolute)),
     }
 }
@@ -268,9 +271,14 @@ fn read_capped(path: &Path, size: u64) -> std::io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// Read one file of a skill, confined to the skill directory. Binary or
-/// non-allowlisted files report their size without content; large files are
-/// truncated to [`SKILL_FILE_READ_CAP_BYTES`].
+/// Whether the bytes are UTF-8, apart from a character cut off at the end.
+fn is_utf8(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).map_or_else(|error| error.error_len().is_none(), |_| true)
+}
+
+/// Read one file of a skill, confined to the registry's mirror. Files that
+/// aren't text report their size without content; large files are truncated to
+/// [`SKILL_FILE_READ_CAP_BYTES`].
 pub fn read_skill_file(
     deps: &SkillFilesDeps,
     request: &SkillFileReadRequest,
@@ -285,7 +293,8 @@ pub fn read_skill_file(
         Err(error) => return Err(error.into()),
     }
 
-    let absolute = match resolve_confined(&skill_dir, path) {
+    let mirror_root = (deps.mirror_path_for)(&request.registry_id);
+    let absolute = match resolve_confined(&mirror_root, &skill_dir, path) {
         Ok(Some(absolute)) => absolute,
         Ok(None) => {
             return Err(AppError::invalid(format!(
@@ -312,7 +321,7 @@ pub(crate) fn read_file_content(absolute: &Path, path: &str) -> std::io::Result<
     let size = metadata.len();
     let buffer = read_capped(absolute, size)?;
 
-    if !is_text_filename(basename_of(path)) || buffer.contains(&0) {
+    if buffer.contains(&0) || !(is_text_filename(basename_of(path)) || is_utf8(&buffer)) {
         return Ok(SkillFileContent {
             path: path.to_string(),
             size_bytes: size,
@@ -483,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn returns_kind_binary_for_a_non_allowlisted_extension() {
+    fn returns_kind_binary_for_a_file_that_is_not_text() {
         let fx = Fixture::new();
         fx.add_skill("alpha", "skills/alpha");
         fx.write_skill_files("skills/alpha");
@@ -535,15 +544,43 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_symlink_escape_outside_the_skill_directory() {
+    fn rejects_a_link_that_leaves_the_mirror_or_enters_its_git_folder() {
         let fx = Fixture::new();
         fx.add_skill("alpha", "skills/alpha");
         let dir = fx.write_skill_files("skills/alpha");
-        let outside = fx.mirror_root.join("outside.txt");
+        let outside = fx._dir.path().join("outside.txt");
         fs::write(&outside, "secret\n").unwrap();
         symlink(&outside, dir.join("leak.txt")).unwrap();
-        let error = fx.read("alpha", "leak.txt").unwrap_err();
-        assert!(error.message().contains("outside"));
+        fs::create_dir_all(fx.mirror_root.join(".git")).unwrap();
+        fs::write(fx.mirror_root.join(".git/config"), "token\n").unwrap();
+        symlink("../../.git/config", dir.join("config.txt")).unwrap();
+        for path in ["leak.txt", "config.txt"] {
+            let error = fx.read("alpha", path).unwrap_err();
+            assert!(error.message().contains("outside"), "{path}");
+        }
+    }
+
+    #[test]
+    fn reads_a_link_to_another_file_in_the_mirror() {
+        let fx = Fixture::new();
+        fx.add_skill("alpha", "skills/alpha");
+        let dir = fx.write_skill_files("skills/alpha");
+        fs::write(fx.mirror_root.join("shared.txt"), "shared\n").unwrap();
+        symlink("../../shared.txt", dir.join("notes.txt")).unwrap();
+        let content = fx.read("alpha", "notes.txt").unwrap();
+        assert_eq!(content.content.as_deref(), Some("shared\n"));
+    }
+
+    #[test]
+    fn reads_text_whatever_the_file_is_called() {
+        let fx = Fixture::new();
+        fx.add_skill("alpha", "skills/alpha");
+        let dir = fx.write_skill_files("skills/alpha");
+        for name in ["run", "banner.png"] {
+            fs::write(dir.join(name), "echo hi\n").unwrap();
+            let content = fx.read("alpha", name).unwrap();
+            assert_eq!(content.kind, SkillFileKind::Text, "{name}");
+        }
     }
 
     #[test]

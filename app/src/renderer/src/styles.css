@@ -912,11 +912,13 @@ button:disabled {
   margin-right: 4px;
 }
 
+.security-findings,
 .on-this-mac,
 .skill-files {
   margin-top: 20px;
 }
 
+.security-findings-title,
 .on-this-mac-title,
 .skill-files-title {
   margin: 0 0 8px;
@@ -926,6 +928,7 @@ button:disabled {
 }
 
 .facts,
+.finding-list,
 .skill-files-list {
   margin: 0;
   padding: 0;
@@ -944,6 +947,7 @@ button:disabled {
 }
 
 .fact + .fact,
+.finding + .finding,
 .skill-file-row + .skill-file-row {
   border-top: 1px solid var(--line);
 }
@@ -995,6 +999,112 @@ button:disabled {
 
 .fact-action:hover:not(:disabled) {
   background: var(--raised);
+}
+
+.security-findings-status,
+.unscanned-files {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.78125rem;
+}
+
+.unscanned-files {
+  margin: 8px 0 0;
+}
+
+.unscanned-files summary {
+  cursor: pointer;
+}
+
+.unscanned-files p {
+  margin: 6px 0;
+}
+
+.unscanned-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.71875rem;
+  overflow-wrap: anywhere;
+}
+
+.finding {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+}
+
+.finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.finding-severity {
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.71875rem;
+}
+
+.finding-severity-critical,
+.finding-severity-high {
+  border-color: var(--red-line);
+  background: var(--red-bg);
+  color: var(--red-text);
+}
+
+.finding-severity-medium {
+  border-color: var(--amber-line);
+  background: var(--amber-bg);
+  color: var(--amber-text);
+}
+
+.finding-title {
+  flex: 1 1 12rem;
+  color: var(--text);
+}
+
+.finding-place {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.75rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.finding-place:hover {
+  text-decoration: underline;
+}
+
+.finding-explanation,
+.finding-address {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78125rem;
+}
+
+.finding-address {
+  color: var(--text);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.finding-excerpt {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.71875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .skill-files-notice,
@@ -1134,6 +1244,12 @@ button:disabled {
   margin: 0 0 12px;
   color: var(--muted);
   font-size: 0.78125rem;
+}
+
+.skill-file-marked-line {
+  background: var(--amber-bg);
+  color: inherit;
+  outline: 1px solid var(--amber-line);
 }
 
 .skill-file-source {

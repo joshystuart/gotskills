@@ -2,6 +2,7 @@ import { useId, useState, type JSX } from 'react'
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { parse } from 'yaml'
+import { FileSource } from './FileSource'
 
 type Tab = 'Document' | 'Metadata' | 'Raw'
 
@@ -53,10 +54,16 @@ function Metadata({ frontmatter }: { frontmatter: string }): JSX.Element {
   )
 }
 
+interface MarkdownFileViewProps {
+  source: string
+  /** A line to mark, from 1. Opens the Raw tab, since formatting hides comments. */
+  line?: number
+}
+
 /** A markdown file as Document, Metadata (frontmatter, when present) and Raw tabs. */
-export function MarkdownFileView({ source }: { source: string }): JSX.Element {
+export function MarkdownFileView({ source, line }: MarkdownFileViewProps): JSX.Element {
   const id = useId()
-  const [tab, setTab] = useState<Tab>('Document')
+  const [tab, setTab] = useState<Tab>(line === undefined ? 'Document' : 'Raw')
   const { frontmatter, body } = splitFrontmatter(source)
   const tabs: Tab[] = frontmatter === null ? ['Document', 'Raw'] : ['Document', 'Metadata', 'Raw']
   const current = tabs.includes(tab) ? tab : 'Document'
@@ -90,7 +97,7 @@ export function MarkdownFileView({ source }: { source: string }): JSX.Element {
             <Metadata frontmatter={frontmatter} />
           </div>
         ) : (
-          <pre className="skill-file-source">{source}</pre>
+          <FileSource source={source} line={line} />
         )}
       </div>
     </>

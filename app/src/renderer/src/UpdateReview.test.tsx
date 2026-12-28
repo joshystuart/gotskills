@@ -30,6 +30,7 @@ const SKILL: SkillSummary = {
   stale: false,
   orphaned: false,
   softDeleted: false,
+  scan: { state: 'pending' },
   latestVersion: 'bbbbbbb',
   perTarget: [],
 }

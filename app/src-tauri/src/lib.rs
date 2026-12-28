@@ -13,6 +13,7 @@ pub mod mirror;
 pub mod registries;
 pub mod registry_url;
 pub mod short_sha;
+pub mod skill_scan;
 pub mod telemetry;
 pub mod types;
 pub mod update_source;
@@ -240,6 +241,8 @@ pub fn run() {
             commands::restart_for_app_update,
             commands::get_sync_concurrency,
             commands::set_sync_concurrency,
+            commands::get_scan_skills,
+            commands::set_scan_skills,
             commands::get_appearance,
             commands::set_theme,
             commands::set_font_size,

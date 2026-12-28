@@ -67,9 +67,24 @@ struct Entry {
 pub struct SkillTree {
     pub(super) skill_dir: PathBuf,
     entries: Vec<Entry>,
+    has_links: bool,
 }
 
 impl SkillTree {
+    /// Resolve the skill at `skill_dir` in a registry's mirror, with the limits
+    /// for that kind of registry.
+    pub fn from_mirror(
+        source: RegistrySource,
+        mirror_path: &Path,
+        skill_dir: &Path,
+    ) -> Result<Self, RefusedSkill> {
+        let limits = match source {
+            RegistrySource::Git => Limits::GIT,
+            RegistrySource::Local => Limits::NONE,
+        };
+        SkillTree::resolve(skill_dir, mirror_path, limits)
+    }
+
     /// Resolve the skill at `skill_dir`. Every link in it must resolve inside
     /// `boundary` but not inside its `.git` folder. Broken links are left out.
     pub fn resolve(
@@ -84,6 +99,7 @@ impl SkillTree {
             bytes: 0,
             open: Vec::new(),
             entries: Vec::new(),
+            has_links: false,
         };
         let root = fs::canonicalize(skill_dir)?;
         if !walker.allows(&root) {
@@ -93,6 +109,7 @@ impl SkillTree {
         Ok(SkillTree {
             skill_dir: skill_dir.to_path_buf(),
             entries: walker.entries,
+            has_links: walker.has_links,
         })
     }
 
@@ -117,6 +134,12 @@ impl SkillTree {
             .filter(|entry| !entry.is_dir)
             .map(|entry| (entry.relative.as_path(), entry.real.as_path()))
     }
+
+    /// Whether the skill holds any link, even a broken one that isn't installed.
+    /// What a link leads to can change while the skill itself doesn't.
+    pub fn has_links(&self) -> bool {
+        self.has_links
+    }
 }
 
 /// What a registry installs for the skill at `skill_dir` in its mirror, or the
@@ -127,11 +150,7 @@ pub fn resolve_from_mirror(
     skill_dir: &Path,
     folder_name: &str,
 ) -> AppResult<SkillTree> {
-    let limits = match source {
-        RegistrySource::Git => Limits::GIT,
-        RegistrySource::Local => Limits::NONE,
-    };
-    SkillTree::resolve(skill_dir, mirror_path, limits).map_err(|refused| {
+    SkillTree::from_mirror(source, mirror_path, skill_dir).map_err(|refused| {
         AppError::failed(format!("\"{folder_name}\" can't be installed: {refused}"))
     })
 }
@@ -143,16 +162,23 @@ struct Walker {
     bytes: u64,
     open: Vec<PathBuf>,
     entries: Vec<Entry>,
+    has_links: bool,
+}
+
+/// Whether a resolved path is one of a repository's own files: inside `root` but
+/// not in its `.git` folder. Both paths must already be canonical.
+pub(crate) fn is_repository_file(real: &Path, root: &Path) -> bool {
+    real.strip_prefix(root).is_ok_and(|inside| {
+        inside
+            .iter()
+            .next()
+            .is_none_or(|first| !first.eq_ignore_ascii_case(".git"))
+    })
 }
 
 impl Walker {
     fn allows(&self, real: &Path) -> bool {
-        real.strip_prefix(&self.boundary).is_ok_and(|inside| {
-            inside
-                .iter()
-                .next()
-                .is_none_or(|first| !first.eq_ignore_ascii_case(".git"))
-        })
+        is_repository_file(real, &self.boundary)
     }
 
     fn walk(
@@ -167,6 +193,7 @@ impl Walker {
             let entry = entry?;
             let relative = relative_dir.join(entry.file_name());
             let real = if entry.file_type()?.is_symlink() {
+                self.has_links = true;
                 match self.resolve_link(&entry.path(), &relative)? {
                     Some(real) => real,
                     None => continue,

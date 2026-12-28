@@ -21,6 +21,7 @@ function skill(
     stale: false,
     orphaned: false,
     softDeleted: false,
+    scan: { state: 'pending' },
     perTarget,
     ...overrides,
   }

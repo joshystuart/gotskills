@@ -50,6 +50,7 @@ function skillFor(
     stale: updateItem.staleGated,
     orphaned: false,
     softDeleted: false,
+    scan: { state: 'pending' },
     perTarget: updateItem.targets.map((target, i) => ({ target, state: states[i] })),
   }
 }

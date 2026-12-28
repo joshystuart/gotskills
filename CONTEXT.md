@@ -82,3 +82,15 @@ _Avoid_: Skill conflict, external install
 **Orphaned Installation**:
 An installed skill whose supplying registry has been removed. It remains installed and can be uninstalled, but cannot receive catalogue updates.
 _Avoid_: Deleted skill
+
+**Skill Scan**:
+A check of the files a skill would install, made on this computer after each sync, for known signs of danger such as hidden text, credential theft or commands that run by themselves. It describes the skill's latest version in its registry, and finding nothing doesn't mean the skill is harmless.
+_Avoid_: Audit, verification, safety check
+
+**Finding**:
+One problem a Skill Scan reports in one file of a skill, with a severity of low, medium, high or critical, an explanation and the text that matched. It keeps its identity when the text around it moves.
+_Avoid_: Issue, vulnerability, alert
+
+**Trusted Installer**:
+An exact address whose plain download-and-run command, such as `curl … | sh`, is listed as a low Finding instead of a critical one. The app comes with a list of tools' official installers.
+_Avoid_: Allowlist, safe installer, trusted site

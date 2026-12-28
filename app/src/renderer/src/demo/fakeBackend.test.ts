@@ -215,3 +215,44 @@ async function peek(api: RendererApi) {
   await vi.advanceTimersByTimeAsync(100)
   return reading
 }
+
+describe('scanning in the fake backend', () => {
+  async function onboardingScan(api: RendererApi) {
+    const { skills } = await api.getCatalogue()
+    return skills.find((skill) => skill.folderName === 'onboarding')?.scan
+  }
+
+  it('reports what a sync found', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    await api.addRegistry({ url: 'https://github.com/acme/skills' })
+
+    const { skills } = await api.getCatalogue()
+
+    expect(await onboardingScan(api)).toMatchObject({
+      state: 'done',
+      findings: [{ severity: 'low', path: 'SKILL.md', address: 'https://astral.sh/uv/install.sh' }],
+    })
+    expect(skills.find((skill) => skill.folderName === 'code-review')?.scan).toEqual({
+      state: 'done',
+      findings: [],
+      unscannedFiles: [],
+    })
+  })
+
+  it('hides results while scanning is off and scans in the background when it is on', async () => {
+    const api = createFakeBackend(seeds.empty, { latencyMs: 0 })
+    expect(await api.getScanSkills()).toBe(true)
+    await api.setScanSkills(false)
+    await api.addRegistry({ url: 'https://github.com/acme/skills' })
+    expect(await onboardingScan(api)).toEqual({ state: 'off' })
+
+    const events = record(api)
+    await api.setScanSkills(true)
+    expect(await api.getScanSkills()).toBe(true)
+    await vi.waitFor(async () => {
+      expect(await onboardingScan(api)).toMatchObject({ state: 'done' })
+    })
+    expect(events.length).toBeGreaterThan(0)
+    expect(events.every(({ event }) => event === 'catalogueUpdated')).toBe(true)
+  })
+})
