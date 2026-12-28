@@ -71,6 +71,10 @@ _Avoid_: Universal folder, canonical folder
 The single skill currently installed under a folder name in one install target, including the registry that supplied it. Different install targets may hold conflicting skills from different registries.
 _Avoid_: Skill
 
+**Local Edit**:
+A change someone makes to an installed skill's files after the app installed them. An update replaces the installed files, so it overwrites local edits.
+_Avoid_: Modification, drift, local change
+
 **Installation Collision**:
 The condition where an install target already contains a skill under a skill's folder name, either from another registry or from outside the app. The existing skill is replaced only when the user chooses to install over it.
 _Avoid_: Skill conflict, external install

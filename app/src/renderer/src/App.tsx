@@ -55,6 +55,7 @@ import {
 } from './catalogueSelection'
 import { SelectionBar, type SelectionPhase } from './SelectionBar'
 import { Toolbar } from './Toolbar'
+import { UpdateReview } from './UpdateReview'
 import { UpdateAllRegion, type UpdateAllPhase } from './UpdateAllRegion'
 
 interface AppProps {
@@ -105,6 +106,7 @@ export function App({ api }: AppProps): JSX.Element {
   const [pendingRegistryRemoval, setPendingRegistryRemoval] = useState<RegistryRecord | null>(null)
   const [highlightedRegistryId, setHighlightedRegistryId] = useState<string | null>(null)
   const [fileViewerOpen, setFileViewerOpen] = useState(false)
+  const [reviewRequested, setReviewRequested] = useState(false)
   const [updateAllPhase, setUpdateAllPhase] = useState<UpdateAllPhase>({ kind: 'idle' })
   /**
    * The single run-level stale-Registry acknowledgement; deliberately one
@@ -218,6 +220,7 @@ export function App({ api }: AppProps): JSX.Element {
     setPendingRemoval(null)
     setAcknowledgedStale(false)
     setFileViewerOpen(false)
+    setReviewRequested(false)
   }, [selectedId])
 
   useEffect(() => {
@@ -818,6 +821,7 @@ export function App({ api }: AppProps): JSX.Element {
       )
       .map((p) => p.target) ?? []
   const showInstallControls = !!selected && !selected.softDeleted && !installedOnly
+  const reviewing = reviewRequested && showInstallControls && updateTargets.length > 0
 
   return (
     <div className="app">
@@ -957,7 +961,22 @@ export function App({ api }: AppProps): JSX.Element {
                 }
               />
             ))}
-            <main className="split">
+            {selected && reviewing ? (
+              <UpdateReview
+                api={api}
+                skill={selected}
+                targets={targets}
+                updateTargets={updateTargets}
+                staleBlocked={staleBlocked}
+                updateDisabled={repairDisabled}
+                onUpdate={(reviewed) => {
+                  setReviewRequested(false)
+                  void runRepair(reviewed)
+                }}
+                onClose={() => setReviewRequested(false)}
+              />
+            ) : null}
+            <main className="split" hidden={reviewing}>
               <section className="pane catalogue" aria-label="Catalogue">
                 <CatalogueList
                   skills={visibleSkills}
@@ -986,6 +1005,7 @@ export function App({ api }: AppProps): JSX.Element {
                     onInstall: runInstall,
                     onUpdate: runRepair,
                     onReplace: setPendingReplace,
+                    onReview: () => setReviewRequested(true),
                   }}
                   repairRemove={{
                     repairTargets,

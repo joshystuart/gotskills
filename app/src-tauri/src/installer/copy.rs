@@ -13,7 +13,8 @@ use std::path::{Component, Path, PathBuf};
 const EXCLUDED_FILES: [&str; 2] = ["metadata.json", ".DS_Store"];
 const EXCLUDED_DIRS: [&str; 3] = [".git", "__pycache__", "__pypackages__"];
 
-fn is_excluded(name: &str, is_dir: bool) -> bool {
+/// Whether installs leave out an entry with this name.
+pub(crate) fn is_excluded(name: &str, is_dir: bool) -> bool {
     EXCLUDED_FILES.contains(&name) || (is_dir && EXCLUDED_DIRS.contains(&name))
 }
 

@@ -28,10 +28,10 @@ use crate::db::{open_database, SyncMarkerStatus};
 use crate::env::{DataPaths, Environment};
 use crate::error::{AppError, AppResult};
 use crate::installer::{
-    convert_symlink_installs, detect_install_targets, install_skill, move_to_trash,
-    read_install_records, reconcile, redact_error, supported_agents, target_install_path,
-    telemetry_targets, uninstall_skill, AgentInfo, InstallDeps, InstallRecordFilter, MirrorMutex,
-    ReconcileDeps, UninstallDeps, REVISION_REFUSED_MESSAGE,
+    compare_installs, convert_symlink_installs, detect_install_targets, install_skill,
+    move_to_trash, read_install_records, reconcile, redact_error, supported_agents,
+    target_install_path, telemetry_targets, uninstall_skill, AgentInfo, CompareDeps, InstallDeps,
+    InstallRecordFilter, MirrorMutex, ReconcileDeps, UninstallDeps, REVISION_REFUSED_MESSAGE,
 };
 use crate::mirror::catalogue::{
     aggregate_sync_status, read_catalogue, record_sync_failure, registry_sync_status_from_marker,
@@ -40,7 +40,9 @@ use crate::mirror::discovery::agents::agent_table;
 use crate::mirror::git::{detect_default_branch, is_git_available};
 use crate::mirror::git_errors::{classify_git_error, redact_git_error};
 use crate::mirror::git_exec::{git, GitError};
-use crate::mirror::skill_files::{list_skill_files, read_skill_file, SkillFilesDeps};
+use crate::mirror::skill_files::{
+    list_skill_files, read_skill_file, skill_dir_for, SkillFilesDeps,
+};
 use crate::mirror::sync::{sync_registry, SyncRegistryConfig, SyncWriteResult};
 use crate::registries::{
     find_by_canonical_key, get_marker, get_registry, hard_delete_registry, insert_registry,
@@ -55,12 +57,12 @@ use crate::telemetry::{
 };
 use crate::types::{
     skill_id, AddRegistryRequest, Appearance, AppearancePatch, AutoUpdateFailure, AutoUpdateResult,
-    AutoUpdatedSkill, CatalogueSnapshot, FontSize, InstallRequest, InstallResult,
-    InstallTargetStatus, ReconcileReport, ReconcileState, RegistryRecord, RegistrySource,
-    RegistrySyncStatus, SkillFileContent, SkillFileList, SkillFileReadRequest, SkillFileRequest,
-    SyncAllResult, SyncFailureReason, SyncPhase, SyncStatus, TargetDetection, TargetOutcome, Theme,
-    UninstallRequest, UninstallResult, UninstallTargetResult, UpdateRegistryRequest,
-    MAX_REGISTRY_NAME_LENGTH,
+    AutoUpdatedSkill, CatalogueSnapshot, CompareInstallsRequest, FontSize, InstallComparison,
+    InstallRequest, InstallResult, InstallTargetStatus, ReconcileReport, ReconcileState,
+    RegistryRecord, RegistrySource, RegistrySyncStatus, SkillFileContent, SkillFileList,
+    SkillFileReadRequest, SkillFileRequest, SyncAllResult, SyncFailureReason, SyncPhase,
+    SyncStatus, TargetDetection, TargetOutcome, Theme, UninstallRequest, UninstallResult,
+    UninstallTargetResult, UpdateRegistryRequest, MAX_REGISTRY_NAME_LENGTH,
 };
 
 /// How often installed registries are refreshed in the background.
@@ -1205,6 +1207,46 @@ impl Backend {
                 mirror_path_for: &mirror_path_for,
             },
             request,
+        )
+    }
+
+    /// What updating a skill changes in each of the requested targets.
+    pub fn compare_installs(
+        &self,
+        request: &CompareInstallsRequest,
+    ) -> AppResult<Vec<InstallComparison>> {
+        let mirror_path = self.paths.mirror(&request.registry_id);
+        let (skill_dir, records) = {
+            let conn = self.db();
+            let mirror_path_for = |id: &str| self.paths.mirror(id);
+            let files = SkillFilesDeps {
+                conn: &conn,
+                mirror_path_for: &mirror_path_for,
+            };
+            let skill_dir = skill_dir_for(&files, &request.registry_id, &request.folder_name)?;
+            let records = read_install_records(
+                &conn,
+                &InstallRecordFilter {
+                    registry_id: Some(request.registry_id.clone()),
+                    folder_name: Some(request.folder_name.clone()),
+                    target: None,
+                },
+            )?;
+            (skill_dir, records)
+        };
+        let requested: Vec<_> = request
+            .targets
+            .iter()
+            .filter_map(|target| records.iter().find(|record| record.target == *target))
+            .cloned()
+            .collect();
+        compare_installs(
+            &CompareDeps {
+                environment: &self.environment,
+                mirror_path: &mirror_path,
+                skill_dir: &skill_dir,
+            },
+            &requested,
         )
     }
 

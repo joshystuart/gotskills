@@ -27,6 +27,7 @@ interface InstallActions {
   onInstall: (targets: InstallTargetId[]) => void
   onUpdate: (targets: InstallTargetId[]) => void
   onReplace: (targets: InstallTargetId[]) => void
+  onReview: () => void
 }
 
 interface RepairRemove {
@@ -187,6 +188,11 @@ export function SkillDetailPanel({
                 onClick={mainAction.run}
               >
                 {installActions.installing ? mainAction.busy : mainAction.idle}
+              </button>
+            ) : null}
+            {installActions.visible && installActions.updateTargets.length > 0 ? (
+              <button type="button" className="secondary-action" onClick={installActions.onReview}>
+                Review changes
               </button>
             ) : null}
             {!installedOnly && repairRemove.repairTargets.length > 0 ? (

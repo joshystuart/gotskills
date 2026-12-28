@@ -1,6 +1,6 @@
 {
   "name": "got-skills",
-  "version": "0.0.26",
+  "version": "0.0.27",
   "description": "Got Skills — internal app store for agent skills (Phase 0 PoC)",
   "author": "Got Skills",
   "scripts": {

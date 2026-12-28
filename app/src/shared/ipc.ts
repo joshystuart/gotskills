@@ -326,6 +326,31 @@ export interface SkillFileReadRequest extends SkillFileRequest {
   path: string
 }
 
+export interface CompareInstallsRequest extends SkillFileRequest {
+  targets: InstallTargetId[]
+}
+
+/** One file an update changes. A side is absent when the file doesn't exist there. */
+export interface ChangedFile {
+  path: string
+  change: 'modified' | 'added' | 'removed'
+  /**
+   * True when the installed file was changed after the app installed it. Never set for a skill
+   * installed from a Local Registry, where only `localEdits` on the whole install is known.
+   */
+  locallyEdited: boolean
+  installed?: SkillFileContent
+  latest?: SkillFileContent
+}
+
+/** What updating a Skill changes in the targets whose installed files are identical. */
+export interface InstallComparison {
+  targets: InstallTargetId[]
+  /** Whether the update overwrites Local Edits; `unknown` when it can't be checked. */
+  localEdits: 'none' | 'edited' | 'unknown'
+  files: ChangedFile[]
+}
+
 /**
  * The single renderer <-> main seam. The renderer never touches git, fs or
  * node: it only calls these methods and subscribes to these events. A Skill's
@@ -348,6 +373,8 @@ export interface AppApi {
   syncRegistry(id: string): Promise<RegistrySyncStatus>
   listSkillFiles(req: SkillFileRequest): Promise<SkillFileList>
   readSkillFile(req: SkillFileReadRequest): Promise<SkillFileContent>
+  /** What updating a Skill changes in each of the given targets, against the mirror. */
+  compareInstalls(req: CompareInstallsRequest): Promise<InstallComparison[]>
 }
 
 export type AppUpdateState =
@@ -464,6 +491,7 @@ export const IpcRequest = {
   syncRegistry: 'api:syncRegistry',
   listSkillFiles: 'api:listSkillFiles',
   readSkillFile: 'api:readSkillFile',
+  compareInstalls: 'api:compareInstalls',
   showRegistryMenu: 'registryMenu:show',
 } as const
 

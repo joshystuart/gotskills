@@ -476,6 +476,52 @@ pub struct SkillFileReadRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CompareInstallsRequest {
+    pub registry_id: String,
+    pub folder_name: String,
+    pub targets: Vec<String>,
+}
+
+/// How an update changes one installed file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileChange {
+    Modified,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    pub change: FileChange,
+    pub locally_edited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<SkillFileContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<SkillFileContent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LocalEdits {
+    None,
+    Edited,
+    Unknown,
+}
+
+/// What updating a skill changes in targets whose installed files are identical.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallComparison {
+    pub targets: Vec<String>,
+    pub local_edits: LocalEdits,
+    pub files: Vec<ChangedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LastUpdateCheck {
     pub at: String,
     pub result: UpdateCheckResult,

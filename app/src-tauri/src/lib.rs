@@ -258,6 +258,7 @@ pub fn run() {
             commands::sync_registry,
             commands::list_skill_files,
             commands::read_skill_file,
+            commands::compare_installs,
             commands::show_registry_menu,
         ])
         .build(tauri::generate_context!())

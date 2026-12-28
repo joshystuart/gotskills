@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use super::discovery::skills::{discover_skills, parse_skill_md, DiscoverSkillsOptions};
 use super::scan::{locale_compare, ScannedSkill};
-use crate::installer::copy::{copy_tree, paths_overlap};
+use crate::installer::copy::{copy_tree, is_excluded, paths_overlap};
 use crate::types::SyncFailureReason;
 
 /// A complete Local Registry snapshot and its content revision.
@@ -64,7 +64,10 @@ fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
 }
 
 fn hex_digest(hash: Sha256) -> String {
-    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn hash_tree(root: &Path, directory: &Path, hash: &mut Sha256) -> io::Result<SystemTime> {
@@ -74,6 +77,9 @@ fn hash_tree(root: &Path, directory: &Path, hash: &mut Sha256) -> io::Result<Sys
     for entry in entries {
         let path = entry.path();
         let metadata = entry.metadata()?;
+        if is_excluded(&entry.file_name().to_string_lossy(), metadata.is_dir()) {
+            continue;
+        }
         if metadata.is_dir() {
             newest = newest.max(hash_tree(root, &path, hash)?);
         } else {
@@ -96,6 +102,13 @@ fn hash_tree(root: &Path, directory: &Path, hash: &mut Sha256) -> io::Result<Sys
         }
     }
     Ok(newest)
+}
+
+/// The content hash a Local Registry snapshot gives a skill with these files.
+pub fn skill_content_hash(skill_dir: &Path) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    hash_tree(skill_dir, skill_dir, &mut hash)?;
+    Ok(hex_digest(hash))
 }
 
 /// Copy discovered skills into a last-good mirror without invoking Git.
