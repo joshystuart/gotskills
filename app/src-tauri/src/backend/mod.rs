@@ -228,7 +228,7 @@ impl Backend {
         } = options;
         let conn = open_database(&paths.database())?;
         conn.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
-        convert_symlink_installs(&conn, &environment.home)?;
+        convert_symlink_installs(&conn, &environment.home, &|id| paths.mirror(id))?;
         let telemetry = {
             let environment = environment.clone();
             let database = paths.database();
@@ -814,7 +814,7 @@ impl Backend {
         only_update_available: bool,
     ) -> AppResult<Option<InstallResult>> {
         let id = &request.registry_id;
-        {
+        let source = {
             let conn = self.db();
             let registry = get_registry(&conn, id)?
                 .ok_or_else(|| AppError::failed(format!("Registry \"{id}\" is not configured")))?;
@@ -835,7 +835,8 @@ impl Backend {
                     "This registry snapshot is stale after a failed sync. Acknowledge staleness to proceed.",
                 ));
             }
-        }
+            registry.source
+        };
         let mirror_path = self.paths.mirror(id);
         let current_revision = self.snapshot_revision(id)?;
         let mut request = request.clone();
@@ -872,6 +873,7 @@ impl Backend {
                 &InstallDeps {
                     conn: &conn,
                     registry_id: &request.registry_id,
+                    source,
                     mirror_path: &mirror_path,
                     environment: &self.environment,
                     current_revision: &current_revision,
@@ -1216,8 +1218,10 @@ impl Backend {
         request: &CompareInstallsRequest,
     ) -> AppResult<Vec<InstallComparison>> {
         let mirror_path = self.paths.mirror(&request.registry_id);
-        let (skill_dir, records) = {
+        let (source, skill_dir, records) = {
             let conn = self.db();
+            let registry = get_registry(&conn, &request.registry_id)?
+                .ok_or_else(|| AppError::not_found("Registry not found"))?;
             let mirror_path_for = |id: &str| self.paths.mirror(id);
             let files = SkillFilesDeps {
                 conn: &conn,
@@ -1232,7 +1236,7 @@ impl Backend {
                     target: None,
                 },
             )?;
-            (skill_dir, records)
+            (registry.source, skill_dir, records)
         };
         let requested: Vec<_> = request
             .targets
@@ -1243,8 +1247,10 @@ impl Backend {
         compare_installs(
             &CompareDeps {
                 environment: &self.environment,
+                source,
                 mirror_path: &mirror_path,
                 skill_dir: &skill_dir,
+                folder_name: &request.folder_name,
             },
             &requested,
         )

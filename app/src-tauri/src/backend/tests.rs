@@ -746,6 +746,102 @@ fn auto_update_brings_installed_skills_current_and_reports_it() {
     assert!(!h.home.path().join(".claude/skills/beta").exists());
 }
 
+#[cfg(unix)]
+fn commit_link(remote: &Path, target: impl AsRef<Path>, path: &str) {
+    std::os::unix::fs::symlink(target, remote.join(path)).unwrap();
+    run_git(remote, &["add", "-A"]);
+    run_git(remote, &["commit", "-m", "add link"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_registry_cannot_install_files_from_outside_its_mirror() {
+    let h = harness();
+    without_default(&h.backend);
+    let secret = h.home.path().join("id_rsa");
+    fs::write(&secret, "private key").unwrap();
+    let source = remote(&["alpha"]);
+    commit_link(source.path(), &secret, "skills/alpha/notes.txt");
+    let registry = add(&h.backend, source.path());
+    let mirror = h.data.path().join("mirrors").join(&registry.id);
+    assert!(crate::mirror::git::is_partial_sparse_mirror(&mirror));
+    assert!(fs::symlink_metadata(mirror.join("skills/alpha/notes.txt"))
+        .unwrap()
+        .is_symlink());
+    let request = install_request(&registry, "alpha", &["~/.claude/skills"]);
+
+    for error in [
+        h.backend.install(&request).unwrap_err(),
+        h.backend.repair(&request).unwrap_err(),
+    ] {
+        assert!(error.message().contains("\"notes.txt\""), "{error}");
+        assert!(!error.message().contains("id_rsa"), "{error}");
+    }
+    assert!(!h.home.path().join(".claude/skills/alpha").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_between_files_of_one_registry_install_from_its_sparse_mirror() {
+    let h = harness();
+    without_default(&h.backend);
+    let source = remote(&["alpha", "beta"]);
+    fs::write(source.path().join("LICENSE"), "licence").unwrap();
+    commit_link(source.path(), "../../LICENSE", "skills/alpha/LICENSE");
+    commit_link(source.path(), "../beta", "skills/alpha/beta");
+    let registry = add(&h.backend, source.path());
+
+    h.backend
+        .install(&install_request(&registry, "alpha", &["~/.claude/skills"]))
+        .unwrap();
+
+    let installed = h.home.path().join(".claude/skills/alpha");
+    assert_eq!(
+        fs::read_to_string(installed.join("LICENSE")).unwrap(),
+        "licence"
+    );
+    assert!(fs::read_to_string(installed.join("beta/SKILL.md"))
+        .unwrap()
+        .contains("name: beta"));
+}
+
+#[cfg(unix)]
+#[test]
+fn auto_update_refuses_a_link_added_later_and_keeps_the_installed_copy() {
+    let h = harness();
+    without_default(&h.backend);
+    let secret = h.home.path().join("id_rsa");
+    fs::write(&secret, "private key").unwrap();
+    let source = remote(&["alpha"]);
+    let registry = add(&h.backend, source.path());
+    h.backend
+        .install(&install_request(&registry, "alpha", &["~/.claude/skills"]))
+        .unwrap();
+    let mut enable = update(&registry.id);
+    enable.auto_update = Some(true);
+    h.backend.update_registry(&enable).unwrap();
+    let installed = h.home.path().join(".claude/skills/alpha");
+    let before = fs::read_to_string(installed.join("SKILL.md")).unwrap();
+
+    change_remote(source.path(), &["alpha"], "changed");
+    commit_link(source.path(), &secret, "skills/alpha/notes.txt");
+    h.backend.sync_registry(&registry.id).unwrap();
+
+    let results = h.events.auto_updates.lock().unwrap().clone();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].updated.is_empty());
+    assert_eq!(results[0].failed.len(), 1);
+    assert_eq!(
+        results[0].failed[0].reason,
+        "\"alpha\" can't be installed: its link \"notes.txt\" points outside the repository's files"
+    );
+    assert_eq!(
+        fs::read_to_string(installed.join("SKILL.md")).unwrap(),
+        before
+    );
+    assert!(!installed.join("notes.txt").exists());
+}
+
 #[test]
 fn unchanged_sync_is_synced_without_running_auto_update() {
     let h = harness();
@@ -1106,6 +1202,39 @@ fn local_installs_use_pinned_snapshots_and_auto_update_changed_content() {
         "second"
     );
     assert!(h.backend.install(&request).is_err());
+}
+
+#[test]
+fn a_local_registry_skill_is_not_held_to_the_git_limits() {
+    let h = harness();
+    without_default(&h.backend);
+    let folder = h.home.path().join("drafts");
+    write_skill(
+        &folder,
+        "alpha",
+        Some("name: alpha\ndescription: Alpha skill"),
+    );
+    let nested: PathBuf = std::iter::repeat_n("n".repeat(100), 6).collect();
+    fs::create_dir_all(folder.join("alpha").join(&nested)).unwrap();
+    let registry = h
+        .backend
+        .add_registry(&AddRegistryRequest {
+            url: "~/drafts".into(),
+            branch: None,
+            enabled: None,
+        })
+        .unwrap();
+
+    h.backend
+        .install(&install_request(&registry, "alpha", &["~/.agents/skills"]))
+        .unwrap();
+
+    assert!(h
+        .home
+        .path()
+        .join(".agents/skills/alpha")
+        .join(nested)
+        .is_dir());
 }
 
 #[test]
@@ -1846,5 +1975,31 @@ fn a_local_registry_update_reports_an_edited_install() {
             ("SKILL.md", FileChange::Modified, false),
             ("mine.md", FileChange::Removed, false),
         ]
+    );
+}
+
+#[test]
+fn reviewing_an_update_never_reads_files_from_outside_the_mirror() {
+    let h = harness();
+    without_default(&h.backend);
+    let secret = h.home.path().join("id_rsa");
+    fs::write(&secret, "private key").unwrap();
+    let source = remote(&["alpha"]);
+    let registry = add(&h.backend, source.path());
+    h.backend
+        .install(&install_request(&registry, "alpha", &[CLAUDE]))
+        .unwrap();
+    commit_link(source.path(), &secret, "skills/alpha/notes.txt");
+    h.backend.sync_registry(&registry.id).unwrap();
+
+    let review = h.backend.compare_installs(&CompareInstallsRequest {
+        registry_id: registry.id.clone(),
+        folder_name: "alpha".into(),
+        targets: vec![CLAUDE.into()],
+    });
+
+    assert_eq!(
+        review.unwrap_err().message(),
+        "\"alpha\" can't be installed: its link \"notes.txt\" points outside the repository's files"
     );
 }

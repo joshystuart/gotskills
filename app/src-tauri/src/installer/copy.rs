@@ -10,6 +10,8 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use super::skill_tree::SkillTree;
+
 const EXCLUDED_FILES: [&str; 2] = ["metadata.json", ".DS_Store"];
 const EXCLUDED_DIRS: [&str; 3] = [".git", "__pycache__", "__pypackages__"];
 
@@ -18,8 +20,16 @@ pub(crate) fn is_excluded(name: &str, is_dir: bool) -> bool {
     EXCLUDED_FILES.contains(&name) || (is_dir && EXCLUDED_DIRS.contains(&name))
 }
 
-/// Copy `src` into `dest`, creating `dest`. With `filter`, the CLI exclusions apply.
-pub fn copy_tree(src: &Path, dest: &Path, filter: bool) -> io::Result<()> {
+/// Copy one file, keeping its permissions and modified time.
+pub(super) fn copy_file(from: &Path, to: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+    fs::copy(from, to)?;
+    fs::File::open(to)?.set_times(fs::FileTimes::new().set_modified(metadata.modified()?))
+}
+
+/// Copy `src` into `dest`, creating `dest` and applying the CLI exclusions.
+/// Follows links wherever they lead, so `src` must be the user's own folder; a
+/// skill from a Git registry goes through [`SkillTree`] instead.
+pub fn copy_tree(src: &Path, dest: &Path) -> io::Result<()> {
     fs::create_dir_all(dest)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -32,15 +42,13 @@ pub fn copy_tree(src: &Path, dest: &Path, filter: bool) -> io::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        if filter && is_excluded(&name_text, metadata.is_dir()) {
+        if is_excluded(&name_text, metadata.is_dir()) {
             continue;
         }
         if metadata.is_dir() {
-            copy_tree(&from, &to, filter)?;
+            copy_tree(&from, &to)?;
         } else {
-            fs::copy(&from, &to)?;
-            fs::File::open(&to)?
-                .set_times(fs::FileTimes::new().set_modified(metadata.modified()?))?;
+            copy_file(&from, &to, &metadata)?;
         }
     }
     Ok(())
@@ -96,24 +104,30 @@ pub enum CopyOutcome {
     SkippedOverlap,
 }
 
-/// Replace `dest` with a filtered copy of the skill at `skill_dir`. Source and
-/// destination that contain one another are left untouched.
-pub fn install_copy(skill_dir: &Path, dest: &Path) -> io::Result<CopyOutcome> {
-    if paths_overlap(skill_dir, dest) {
+/// Replace `dest` with a copy of `skill`. Source and destination that contain
+/// one another are left untouched.
+pub fn install_copy(skill: &SkillTree, dest: &Path) -> io::Result<CopyOutcome> {
+    if paths_overlap(&skill.skill_dir, dest) {
         return Ok(CopyOutcome::SkippedOverlap);
     }
     remove_path(dest)?;
-    copy_tree(skill_dir, dest, true)?;
+    skill.copy_to(dest)?;
     Ok(CopyOutcome::Copied)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::installer::skill_tree::Limits;
 
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    fn install(src: &Path, dest: &Path) -> CopyOutcome {
+        let skill = SkillTree::resolve(src, src, Limits::GIT).unwrap();
+        install_copy(&skill, dest).unwrap()
     }
 
     #[test]
@@ -129,7 +143,7 @@ mod tests {
         let dest = root.path().join("dest");
         write(&dest.join("stale.txt"), "old");
 
-        assert_eq!(install_copy(&src, &dest).unwrap(), CopyOutcome::Copied);
+        assert_eq!(install(&src, &dest), CopyOutcome::Copied);
 
         assert_eq!(fs::read_to_string(dest.join("SKILL.md")).unwrap(), "body");
         assert_eq!(
@@ -159,7 +173,7 @@ mod tests {
         symlink(src.join("missing"), src.join("broken")).unwrap();
         let dest = root.path().join("dest");
 
-        install_copy(&src, &dest).unwrap();
+        install(&src, &dest);
 
         let link = fs::symlink_metadata(dest.join("link.txt")).unwrap();
         assert!(link.is_file());
@@ -177,10 +191,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("alpha");
         write(&src.join("SKILL.md"), "body");
-        assert_eq!(
-            install_copy(&src, &src).unwrap(),
-            CopyOutcome::SkippedOverlap
-        );
+        assert_eq!(install(&src, &src), CopyOutcome::SkippedOverlap);
         assert!(src.join("SKILL.md").exists());
     }
 

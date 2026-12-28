@@ -156,7 +156,7 @@ where
                 .strip_prefix(source)
                 .map_err(|_| SnapshotError::FolderChanged)?;
             let copied = staging.join(relative);
-            copy_tree(&skill.path, &copied, true).map_err(SnapshotError::reading)?;
+            copy_tree(&skill.path, &copied).map_err(SnapshotError::reading)?;
             let metadata = parse_skill_md(&copied.join("SKILL.md"), false)
                 .ok_or(SnapshotError::FolderChanged)?;
             let mut hash = Sha256::new();
