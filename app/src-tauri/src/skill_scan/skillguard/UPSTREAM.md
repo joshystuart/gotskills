@@ -40,7 +40,7 @@ This directory holds rules and text handling ported from [duc99nd/skillguard](ht
 - **At the limit of 50,** a finding's fingerprint covers the whole file.
 - **Telling text from data.** Upstream goes by extension and calls any other file with a NUL byte or broken UTF-8 suspicious, which includes office documents. Here a file with an unknown extension is data when its first line has a NUL byte. It counts as not scanned, but it is still searched for commands, because some shells run such a file. A file with a text extension, a `#!` line or a UTF-16 mark is always scanned as text.
 - **SG-014** matches `-d`, `-F` and `-T` in that case only. Upstream also matches `-f`, so `curl -f` with a token in a header looked like an upload.
-- **SG-017** is replaced by `../downloads.rs`. Each command is its own finding and keeps its address, a download that is only parsed as JSON is medium, and `sudo -E bash`, `env X=1 sh`, `X=1 sh` and `. <(curl …)` are matched too.
+- **SG-017** is replaced by `../downloads.rs`. Each command is its own finding and keeps its address, and `sudo -E bash`, `env X=1 sh`, `X=1 sh` and `. <(curl …)` are matched too. A download piped into Python code that only reads it as JSON is still critical. An exception for that was tried and dropped: it kept letting code through, and helped only 1 of the 240 skills below.
 - **SG-029** reports any mention of an ignore comment, without parsing it. SG-004 no longer exempts a comment that holds nothing else.
 - **SG-030** covers oversized and badly encoded files. Programs are GS-005 and unreadable files are GS-007. Links out of the repository are refused by the installer.
 - **SG-031** is skipped in a badly encoded file, which SG-030 already reports.
@@ -75,11 +75,11 @@ It prints how many skills have a high or critical finding, and what was found. R
 | Repository                 | Commit    | Skills  | Flagged |
 | -------------------------- | --------- | ------- | ------- |
 | `anthropics/skills`        | `719bc4d` | 20      | 1       |
-| `huggingface/skills`       | `a369959` | 28      | 3       |
+| `huggingface/skills`       | `a369959` | 28      | 4       |
 | `mattpocock/skills`        | `558baad` | 39      | 0       |
 | `openai/skills`            | `49f948f` | 44      | 1       |
 | `trailofbits/skills`       | `c8b8821` | 100     | 11      |
 | `vercel-labs/agent-skills` | `18e8440` | 9       | 0       |
-| **Total**                  |           | **240** | **16**  |
+| **Total**                  |           | **240** | **17**  |
 
 Trail of Bits publishes security skills, which quote attacks on purpose.
