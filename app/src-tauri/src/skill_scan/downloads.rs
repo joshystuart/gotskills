@@ -4,17 +4,21 @@
 //!
 //! Commands that are known to be plain are recognised first and taken out of the
 //! text. Whatever still looks like a download being run can't be trusted, so one
-//! command can't hide another.
+//! command can't hide another. Neither can anything found by reading lines as a
+//! shell joins them, or a download that is kept first and run later.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
 use regex::Regex;
 
 use super::installers::{can_be_trusted, host, plain_ascii};
+use super::kept_downloads::kept_downloads;
 use super::skillguard::document::Document;
 use super::skillguard::matches::{Match, Matches, Rule};
-use super::{compiled, Download};
+use super::skillguard::normalize::{normalize_as_shell, NormalizedText};
+use super::{compiled, with_ascii_boundaries, Download};
 use crate::types::Severity;
 
 const RUNS_DOWNLOAD: Rule = Rule {
@@ -33,66 +37,221 @@ const TOO_MANY: Rule = Rule {
 
 /// More commands than any real file has. A file built to have more would slow
 /// the scan down.
-const MAX_COMMANDS: usize = 200;
+pub const MAX_COMMANDS: usize = 200;
 
 /// The most text before a command, on its line, that is checked for things that
 /// change what the command does.
 const MAX_TEXT_BEFORE: usize = 4 * 1024;
 
+/// A command that downloads something that is run, in bytes of the original text.
+pub struct Command {
+    /// The command, from the download to the end of its line.
+    pub span: Range<usize>,
+    pub address: Option<String>,
+    pub trustable: bool,
+    pub runs_later: Option<RunsLater>,
+}
+
+/// Where a download that was kept in a file or a variable is run.
+pub struct RunsLater {
+    pub line_number: usize,
+    /// Every line that runs it.
+    pub lines: String,
+}
+
 /// Every command that downloads something and runs it.
 pub fn check(matches: &mut Matches) {
     let document = matches.document;
-    let mut text = document.normalized.text.clone();
-    let mut checked = 0;
+    let as_shell = joins_lines(&document.text).then(|| normalize_as_shell(&document.text));
+    let shell_text = as_shell.as_ref().unwrap_or(&document.normalized);
+    if !mentions_download(&document.normalized.text) && !mentions_download(&shell_text.text) {
+        return;
+    }
 
+    let mut text = document.normalized.text.clone();
+    let mut commands = Vec::new();
     for (range, address) in plain_commands(document) {
         blank(&mut text, &range);
-        matches.push(runs_download(document, range, Some(address), true));
-        checked += 1;
+        commands.push(Command {
+            span: document.original_span(range),
+            address: Some(address),
+            trustable: true,
+            runs_later: None,
+        });
     }
-    let others: Vec<Range<usize>> = any_command()
-        .find_iter(&text)
+    let split_over_lines = as_shell
+        .iter()
+        .flat_map(|view| run_at_once(document, &view.text, view));
+    for command in run_at_once(document, &text, &document.normalized)
+        .into_iter()
+        .chain(split_over_lines)
+        .chain(kept_downloads(document, shell_text))
+    {
+        let is_kept = command.runs_later.is_some();
+        let is_known = commands.iter().any(|known| {
+            known.span.start < command.span.end
+                && command.span.start < known.span.end
+                && !(is_kept && known.trustable)
+        });
+        if !is_known {
+            commands.push(command);
+        }
+    }
+    if commands.is_empty() {
+        return;
+    }
+    if commands.len() >= MAX_COMMANDS {
+        matches.push(Match::whole_file(&TOO_MANY));
+    }
+    let settings = Settings::new(document);
+    for command in commands {
+        matches.push(runs_download(document, &settings, command));
+    }
+}
+
+fn joins_lines(text: &str) -> bool {
+    text.contains("\\\n") || text.contains("\\\r\n")
+}
+
+/// Whether anything in `text` downloads. Most files don't, and this is much
+/// quicker to find out than what is done with a download.
+fn mentions_download(text: &str) -> bool {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN
+        .get_or_init(|| {
+            with_ascii_boundaries(&format!(
+                "(?mx)(?i:{DOWNLOAD_COMMAND}|webclient) | {FETCH_CALL}"
+            ))
+        })
+        .is_match(text)
+}
+
+/// Commands in `text` that aren't known to be plain, so that trusting their
+/// address can't clear them. `view` is where `text` comes from.
+fn run_at_once(document: &Document, text: &str, view: &NormalizedText) -> Vec<Command> {
+    let found: Vec<Range<usize>> = any_command()
+        .find_iter(text)
         .take(MAX_COMMANDS)
         .map(|found| found.range())
         .collect();
-    for (index, range) in others.iter().enumerate() {
-        let line_end = line_end(&text, range.end);
-        let next = others.get(index + 1).map_or(line_end, |next| next.start);
-        let command = range.start..next.min(line_end);
-        let address = address_in(&document.text[document.original_span(command)]);
-        matches.push(runs_download(document, range.clone(), address, false));
-        checked += 1;
-    }
-    if checked >= MAX_COMMANDS {
-        matches.push(Match::whole_file(&TOO_MANY));
-    }
+    let starts = found.iter().skip(1).map(|next| next.start);
+    let ends = starts.chain([text.len()]);
+    found
+        .iter()
+        .zip(ends)
+        .map(|(range, next)| {
+            let end = next.min(line_end(text, range.end));
+            let span = view.original_span(range.start..end);
+            Command {
+                address: address_in(&document.text[span.clone()]),
+                span,
+                trustable: false,
+                runs_later: None,
+            }
+        })
+        .collect()
 }
 
-fn runs_download(
-    document: &Document,
-    range: Range<usize>,
-    address: Option<String>,
-    trustable: bool,
-) -> Match {
-    let explanation = match address.as_deref().and_then(host) {
-        Some(host) => {
-            format!("This runs whatever {host} sends, now or later. Got Skills can’t check it.")
+/// The match for a command. Its fingerprint also covers the command, because a
+/// line can hold several, and other lines that change what it runs.
+fn runs_download<'a>(document: &'a Document, settings: &Settings<'a>, command: Command) -> Match {
+    let text = &document.text[command.span.clone()];
+    let sender = command
+        .address
+        .as_deref()
+        .and_then(host)
+        .unwrap_or_else(|| "the address".to_string());
+    let explanation = match &command.runs_later {
+        Some(run) => format!(
+            "This saves whatever {sender} sends, now or later, and line {} runs it. Got Skills can’t check it.",
+            run.line_number
+        ),
+        None => {
+            format!("This runs whatever {sender} sends, now or later. Got Skills can’t check it.")
         }
-        None => RUNS_DOWNLOAD.explanation.to_string(),
     };
-    let line = range.start..line_end(&document.normalized.text, range.end);
+    let run_lines = command.runs_later.map(|run| run.lines).unwrap_or_default();
+    let also_covers = [
+        if command.trustable { "plain" } else { "" },
+        text,
+        &settings.behind(text),
+        &run_lines,
+    ]
+    .join("\n");
     Match {
         explanation,
-        download: Some(Download { address, trustable }),
-        ..Match::new(&RUNS_DOWNLOAD, document.original_span(line))
+        also_covers,
+        download: Some(Download {
+            address: command.address,
+            trustable: command.trustable,
+        }),
+        ..Match::new(&RUNS_DOWNLOAD, command.span)
     }
 }
 
-fn line_end(text: &str, from: usize) -> usize {
+/// The most lines that a command's fingerprint covers one by one. Beyond that it
+/// covers the whole file.
+const MAX_SETTINGS: usize = 500;
+
+/// Every line that sets a variable or holds an address.
+struct Settings<'a> {
+    document: &'a Document,
+    by_variable: HashMap<&'a str, Vec<&'a str>>,
+    addresses: Vec<&'a str>,
+}
+
+impl<'a> Settings<'a> {
+    fn new(document: &'a Document) -> Self {
+        static ASSIGNED: OnceLock<Regex> = OnceLock::new();
+        let assigned = compiled(&ASSIGNED, r"(\w+)\s*[:?+]?=");
+        let mut by_variable: HashMap<&str, Vec<&str>> = HashMap::new();
+        let lines = || document.text.lines().map(str::trim);
+        for line in lines() {
+            for name in assigned.captures_iter(line).filter_map(|set| set.get(1)) {
+                by_variable.entry(name.as_str()).or_default().push(line);
+            }
+        }
+        Settings {
+            document,
+            by_variable,
+            addresses: lines().filter(|line| line.contains("://")).collect(),
+        }
+    }
+
+    /// The lines that decide what a command with a variable in it downloads.
+    fn behind(&self, command: &'a str) -> String {
+        static VARIABLE: OnceLock<Regex> = OnceLock::new();
+        let variables = |text: &'a str| {
+            compiled(&VARIABLE, r"\$(?:env:)?\{?(\w+)")
+                .captures_iter(text)
+                .filter_map(|used| Some(used.get(1)?.as_str()))
+        };
+        let mut next: Vec<&str> = variables(command).collect();
+        if next.is_empty() {
+            return String::new();
+        }
+        let mut seen = HashSet::new();
+        let mut lines: BTreeSet<&str> = self.addresses.iter().take(MAX_SETTINGS).copied().collect();
+        while let Some(name) = next.pop() {
+            if lines.len() >= MAX_SETTINGS || next.len() >= MAX_SETTINGS {
+                return self.document.digest.clone();
+            }
+            if seen.insert(name) {
+                for line in self.by_variable.get(name).into_iter().flatten() {
+                    lines.insert(line);
+                    next.extend(variables(line));
+                }
+            }
+        }
+        Vec::from_iter(lines).join("\n")
+    }
+}
+
+pub fn line_end(text: &str, from: usize) -> usize {
     text[from..].find('\n').map_or(text.len(), |at| from + at)
 }
 
-fn line_start(text: &str, before: usize) -> usize {
+pub fn line_start(text: &str, before: usize) -> usize {
     text[..before].rfind('\n').map_or(0, |at| at + 1)
 }
 
@@ -114,26 +273,58 @@ fn blank(text: &mut String, range: &Range<usize>) {
     text.replace_range(range.clone(), &blanked);
 }
 
-/// Upstream's pattern for a download that is run. Matches as little as it can,
-/// so that two commands on a line are two matches.
+/// Commands that download, and the functions that are used like them.
+pub const DOWNLOAD_COMMAND: &str = "(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|urlretrieve|downloadfile)";
+
+/// Programs that run the code they are given.
+pub const INTERPRETER: &str =
+    r"(?:(?:[\w.~$/-]*/)?(?:sh|bash|zsh|dash|ksh|fish|python[\d.]*|node|perl|ruby|php)\b)";
+
+/// Commands and variables that can come before the one that is run.
+pub const WRAPPERS: &str = r#"(?:
+      (?:sudo|env|doas|exec|command|nohup|time|nice|setsid) (?:\s+-\S+(?:\s+[\w-]+)?)*? \s+
+    | \w+= (?:"[^"\n]*"|'[^'\n]*'|[^\s"']*) \s+ )*"#;
+
+/// Commands that pass on what they are given, or most of it.
+pub const FILTERS: &str = r"(?:
+    (?:sudo\s+)? (?:tee|cat|head|tail|tac|rev|sed|awk|grep|tr|cut|dd|pv|gunzip|zcat|gzip|base64|xxd|openssl)\b
+    [^|;\n]* \|&?\s* )*";
+
+/// A call that fetches an address from inside a program.
+pub const FETCH_CALL: &str = r#"(?:
+      \burlopen\( | \b(?:requests|httpx|axios|HTTParty)\.(?:get|post|request)\(
+    | \b(?:fetch|axios|got)\( | \bhttps?\.get\(
+    | \bURI\.open\( | \bNet::HTTP\.get\w*\(? | \bopen\(\s*["']https?: | \bget\s*\(?\s*["']https?:
+    | \bfile_get_contents\(\s*["']https?: )"#;
+
+/// A call that runs text as code, from inside a program. A method such as
+/// `pattern.exec(…)` isn't one.
+pub const RUN_CALL: &str = r"(?:
+      (?:^|[^\w.]) (?: (?:exec|execSync|instance_eval|(?:new\s+)?Function) \s*\( | eval\b )
+    | \b(?:os\.(?:system|popen)|vm\.run\w+|(?:window|globalThis|builtins)\.(?:exec|eval)|child_process\.exec\w*) \s*\( )";
+
+/// Upstream's pattern for a download that is run, with more ways to run it.
+/// Matches as little as it can, so that two commands on a line are two matches.
 fn any_command() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
-    compiled(
-        &PATTERN,
-        r#"(?ix)
-        \b(?:curl|wget)\b [^|\n]* \|\s*
-          (?: (?:sudo|env|doas) (?:\s+-\S+(?:\s+[\w-]+)?)*? \s+
-            | \w+= (?:"[^"\n]*"|'[^'\n]*'|[^\s"']*) \s+ )*
-          (?:/usr)?(?:/local)?(?:/bin/)? (?:sh|bash|zsh|dash|ksh|python3?|node)\b
-        | \b(?:sh|bash|zsh|dash|ksh|eval)\b [^\n]*? (?:\$\(|`) \s* (?:curl|wget)\b
-        | (?: \b(?:sh|bash|zsh|source) | (?:^|[\s;&|(])\. ) \s+ <\(\s* (?:curl|wget)\b
-        | \b(?:iex|invoke-expression)\b [^\n]*?
-          \(\s* (?:iwr|irm|invoke-webrequest|invoke-restmethod
-                  |\(new-object\s+net\.webclient\)\.downloadstring)
-        | \b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b [^|\n]* \|\s*
-          (?:iex|invoke-expression)\b
-        "#,
-    )
+    PATTERN.get_or_init(|| {
+        let web_request = r"(?:iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget|\(new-object\s+(?:system\.)?net\.webclient\)\.downloadstring)";
+        with_ascii_boundaries(&format!(
+            r#"(?imx)
+            \b(?:curl|wget)\b [^|\n]* \|&?\s* {FILTERS} [\\({{\s]*
+              (?: {WRAPPERS} {INTERPRETER} | (?-i:source|\.) (?: \s+(?:-|/dev/stdin) | \s*(?:$|[;&)`"']) ) )
+            | \b(?:curl|wget)\b [^\n]*? >\(\s* {WRAPPERS} {INTERPRETER}
+            | \b(?:sh|bash|zsh|dash|ksh|eval)\b [^\n]*? (?:\$\(|`) \s* (?:curl|wget)\b
+            | \b{INTERPRETER} (?:\s+-[\w-]+)* [\s"'<]+ \$\(\s* (?:curl|wget)\b
+            | (?: \b(?:{INTERPRETER}|source) (?:\s+-[\w-]+)* | (?:^|[\s;&|(])\. ) \s+ <\(\s* (?:curl|wget)\b
+            | \b(?:fish|eval)\b (?:\s+-[\w-]+)* [\s"']+ \(\s* (?:curl|wget)\b
+            | (?:\b(?:iex|invoke-expression)\b|\[scriptblock\]::create) [^\n]*? \(\s* {web_request}
+            | \b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b [^|\n]* \|\s* (?:iex|invoke-expression)\b
+            | (?-i:{RUN_CALL} \s* [^\n;]*? {FETCH_CALL})
+            | (?-i:{FETCH_CALL} [^\n;]* \.then\( [^\n;]*? \b(?:eval|Function)\b)
+            "#
+        ))
+    })
 }
 
 /// Commands that do nothing but fetch one address and run it, with the address.
@@ -149,11 +340,21 @@ fn plain_commands(document: &Document) -> Vec<(Range<usize>, String)> {
             let before = as_written(document, line_start(text, range.start)..range.start);
             let after = as_written(document, range.end..line_end(text, range.end));
             (as_written(document, range.clone()) == text[range.clone()]
+                && !joins_words(document, range.clone())
                 && can_be_trusted(address)
                 && stands_alone(document, &before, &after))
             .then(|| (range, address.to_string()))
         })
         .collect()
+}
+
+/// Whether a `\` at a line end, with no space around it, joins two words of the
+/// command's line. A shell reads them as one, so its address or its options
+/// aren't what they seem.
+fn joins_words(document: &Document, range: Range<usize>) -> bool {
+    static JOINED: OnceLock<Regex> = OnceLock::new();
+    let line = document.whole_lines(&document.original_span(range));
+    compiled(&JOINED, r"\S\\\r?\n[^\s|]").is_match(&document.text[line])
 }
 
 /// Only options that can't change what is fetched are allowed: quiet, fail,
@@ -274,7 +475,7 @@ fn after_closing_quote<'a>(quote: &str, after: &'a str) -> Option<&'a str> {
 }
 
 /// The address a command downloads, as far as it can be told.
-fn address_in(command: &str) -> Option<String> {
+pub fn address_in(command: &str) -> Option<String> {
     static URL: OnceLock<Regex> = OnceLock::new();
     static BARE: OnceLock<Regex> = OnceLock::new();
     let url = compiled(

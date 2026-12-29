@@ -24,7 +24,7 @@ This directory holds rules and text handling ported from [duc99nd/skillguard](ht
 | `permissions.rs`  | `rules/mcp.rs` (`check_skill_frontmatter`)            | SG-032 for broad `allowed-tools`                                    |
 | `evasion.rs`      | `rules/mod.rs`                                        | SG-029 and SG-030 (attempts to avoid a scan)                        |
 
-`../downloads.rs` is based on SG-017 (downloads that are run), but is mostly new. Everything else in `skill_scan/` is our own, and its rule IDs start with `GS-`.
+`../downloads.rs` and `../kept_downloads.rs` are based on SG-017 (downloads that are run), but are mostly new. Everything else in `skill_scan/` is our own, and its rule IDs start with `GS-`.
 
 ## What was left out
 
@@ -38,9 +38,12 @@ This directory holds rules and text handling ported from [duc99nd/skillguard](ht
 - **Wording.** Titles and explanations are rewritten for people who don't work in security. Categories, CWE numbers and remediation text are dropped, and so are upstream's `//` comments, which this repository bans.
 - **One match for each rule and line.** A search moves on to the next line after a match, because the finding covers the whole line. Upstream stops after 50 raw matches, so a line with 50 copies could hide the next one.
 - **At the limit of 50,** a finding's fingerprint covers the whole file.
-- **Telling text from data.** Upstream goes by extension and calls any other file with a NUL byte or broken UTF-8 suspicious, which includes office documents. Here a file with an unknown extension is data when its first line has a NUL byte. It counts as not scanned, but it is still searched for commands, because some shells run such a file. A file with a text extension, a `#!` line or a UTF-16 mark is always scanned as text.
+- **Telling text from data.** Upstream goes by extension and calls any other file with a NUL byte or broken UTF-8 suspicious, which includes office documents. Here the contents decide. A file that isn't all text is data when it starts like a known image, font, archive or other format, when its first line has a NUL byte, or when more than 30% of its first 8 KB isn't text. Otherwise it is text with something odd in it, and is reported as badly encoded: a shell runs a script called `logo.png` despite a stray byte. Only a text extension, a `#!` line or a UTF-16 mark settles it without a look: such a file is always scanned as text.
+- **Data files are still searched.** They count as not scanned and are never reported as badly encoded or too large, but their readable lines are searched for commands, all the way through, because some shells run a file whatever else it holds. Up to 16 MB of readable text is searched in each.
+- **Line numbers** after the part of a large file that is skipped count the skipped lines too. A text file of up to 2.5 MB is read in full, though it is still reported as too large.
+- **Lines joined by a `\`** are read twice for downloads: with a space between them, as upstream does, and with nothing between them, as a shell does. Without the second, `cu\` above `rl` isn't seen as `curl`.
 - **SG-014** matches `-d`, `-F` and `-T` in that case only. Upstream also matches `-f`, so `curl -f` with a token in a header looked like an upload.
-- **SG-017** is replaced by `../downloads.rs`. Each command is its own finding and keeps its address, and `sudo -E bash`, `env X=1 sh`, `X=1 sh` and `. <(curl …)` are matched too. A download piped into Python code that only reads it as JSON is still critical. An exception for that was tried and dropped: it kept letting code through, and helped only 1 of the 240 skills below.
+- **SG-017** is replaced by `../downloads.rs`. Each command is its own finding and keeps its address, and `sudo -E bash`, `env X=1 sh`, `X=1 sh` and `. <(curl …)` are matched too. So are `perl`, `ruby`, `php`, `fish`, `exec`, downloads that pass through `tee` or another filter first, downloads kept in a file or a variable and run anywhere in the same file, and code that fetches and runs a script, such as Python's `exec` with `urlopen`. None of those can be cleared by trusting an address. A download piped into Python code that only reads it as JSON is still critical. An exception for that was tried and dropped: it kept letting code through, and helped only 1 of the 240 skills below.
 - **SG-029** reports any mention of an ignore comment, without parsing it. SG-004 no longer exempts a comment that holds nothing else.
 - **SG-030** covers oversized and badly encoded files. Programs are GS-005 and unreadable files are GS-007. Links out of the repository are refused by the installer.
 - **SG-031** is skipped in a badly encoded file, which SG-030 already reports.
@@ -57,7 +60,7 @@ Treat upstream as untrusted code: read it, and don't run its build, scripts or b
    ```
 3. **Port the changes you want,** and keep the differences listed here.
 4. **Raise `SCANNER_VERSION`** in `../mod.rs`, so that every skill is scanned again.
-5. **Update this file:** the version table, and any difference that changed.
+5. **Update the version** in the first lines of every `.rs` file here and of `../downloads.rs`, and in this file. Update any difference listed here that changed.
 6. **Run the tests.** `../tests.rs` has a table of sample skills, including attacks the rules are known to miss.
 7. **Run the false-alarm check** below. If much more is flagged, tune the rules first.
 8. **Have a person read the ported code** before it is merged.
@@ -70,7 +73,7 @@ Clone each repository outside this one, then run this for each:
 SCAN_REPOSITORY=/path/to/clone cargo test --release count_flagged -- --ignored --nocapture
 ```
 
-It prints how many skills have a high or critical finding, and what was found. Results for scanner version 1:
+It prints how many skills have a high or critical finding, and what was found. Results for scanner version 2:
 
 | Repository                 | Commit    | Skills  | Flagged |
 | -------------------------- | --------- | ------- | ------- |
@@ -78,8 +81,12 @@ It prints how many skills have a high or critical finding, and what was found. R
 | `huggingface/skills`       | `a369959` | 28      | 4       |
 | `mattpocock/skills`        | `558baad` | 39      | 0       |
 | `openai/skills`            | `49f948f` | 44      | 1       |
-| `trailofbits/skills`       | `c8b8821` | 100     | 11      |
+| `trailofbits/skills`       | `c8b8821` | 100     | 12      |
 | `vercel-labs/agent-skills` | `18e8440` | 9       | 0       |
-| **Total**                  |           | **240** | **17**  |
+| **Total**                  |           | **240** | **18**  |
 
 Trail of Bits publishes security skills, which quote attacks on purpose.
+
+Version 1 flagged 17. The one more in version 2 is `libafl`, which tells the reader to save `https://apt.llvm.org/llvm.sh` with `wget` and then run it with `sudo`.
+
+When a change is meant to flag more, also check that it flags nothing less. For version 2, about 270,000 generated commands and files were scanned by both versions. Every one that version 1 flagged stayed flagged, except for the badly encoded data files described above.

@@ -84,6 +84,10 @@ export function SecurityFindings({
         </p>
       ) : scan.state === 'pending' ? (
         <p className="security-findings-status">Not scanned yet</p>
+      ) : scan.state === 'refused' ? (
+        <p className="security-findings-status">
+          This skill can’t be installed or scanned because {scan.reason}.
+        </p>
       ) : (
         <>
           {olderInstalled ? (

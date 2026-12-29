@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use super::transaction::transaction;
 
 /// Numbered migrations applied in order via `PRAGMA user_version`.
-pub const MIGRATIONS: [(i64, &str); 15] = [
+pub const MIGRATIONS: [(i64, &str); 16] = [
     (1, include_str!("migrations/001_schema.sql")),
     (2, include_str!("migrations/002_telemetry.sql")),
     (3, include_str!("migrations/003_telemetry_targets.sql")),
@@ -19,10 +19,11 @@ pub const MIGRATIONS: [(i64, &str); 15] = [
     (13, include_str!("migrations/013_folder_not_found.sql")),
     (14, include_str!("migrations/014_local_sync_failures.sql")),
     (15, include_str!("migrations/015_skill_scan.sql")),
+    (16, include_str!("migrations/016_skill_scan_refusal.sql")),
 ];
 
 /// The schema version of a fully migrated database.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 /// The stored `user_version`.
 pub fn user_version(conn: &Connection) -> rusqlite::Result<i64> {

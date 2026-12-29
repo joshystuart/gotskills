@@ -51,6 +51,13 @@ pub fn skills_to_scan(conn: &Connection, registry_id: &str) -> AppResult<Vec<Ski
     Ok(skills)
 }
 
+/// What came of scanning one skill.
+pub enum Outcome {
+    Scanned(ScannedFiles),
+    /// The installer won't install it, for this reason.
+    Refused(String),
+}
+
 /// Save a skill's result over its last one. `linked_revision` is the registry
 /// revision that was scanned, for a skill with links.
 pub fn save_scan(
@@ -58,15 +65,19 @@ pub fn save_scan(
     registry_id: &str,
     skill: &SkillToScan,
     linked_revision: Option<&str>,
-    scan: &ScannedFiles,
+    outcome: &Outcome,
 ) -> AppResult<()> {
+    let (complete, findings, unscanned, refusal) = match outcome {
+        Outcome::Scanned(scan) => (scan.complete, &scan.findings[..], &scan.unscanned[..], None),
+        Outcome::Refused(reason) => (true, &[][..], &[][..], Some(reason)),
+    };
     conn.execute(
         "INSERT OR REPLACE INTO skill_scan (
            registry_id, folder_name, content_hash, linked_revision,
-           scanner_version, complete, findings, unscanned_files
+           scanner_version, complete, findings, unscanned_files, refusal
          ) VALUES (
            :registry_id, :folder_name, :content_hash, :linked_revision,
-           :scanner_version, :complete, :findings, :unscanned_files
+           :scanner_version, :complete, :findings, :unscanned_files, :refusal
          )",
         named_params! {
             ":registry_id": registry_id,
@@ -74,9 +85,10 @@ pub fn save_scan(
             ":content_hash": skill.content_hash,
             ":linked_revision": linked_revision,
             ":scanner_version": SCANNER_VERSION,
-            ":complete": scan.complete,
-            ":findings": serde_json::to_string(&scan.findings)?,
-            ":unscanned_files": serde_json::to_string(&scan.unscanned)?,
+            ":complete": complete,
+            ":findings": serde_json::to_string(findings)?,
+            ":unscanned_files": serde_json::to_string(unscanned)?,
+            ":refusal": refusal,
         },
     )?;
     Ok(())
@@ -86,7 +98,7 @@ pub fn save_scan(
 /// that can't be read is left out, as if the skill wasn't scanned.
 pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), SkillScan>> {
     let mut statement = conn.prepare(&format!(
-        "SELECT skill.registry_id, skill.folder_name, scan.findings, scan.unscanned_files
+        "SELECT skill.registry_id, skill.folder_name, scan.findings, scan.unscanned_files, scan.refusal
          FROM skill {CURRENT_SCAN}
          WHERE scan.findings IS NOT NULL"
     ))?;
@@ -98,13 +110,17 @@ pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), Skil
                     (row.get(0)?, row.get(1)?),
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                 ))
             },
         )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(key, findings, unscanned_files)| {
+        .filter_map(|(key, findings, unscanned_files, refusal)| {
+            if let Some(reason) = refusal {
+                return Some((key, SkillScan::Refused { reason }));
+            }
             let saved: Vec<Finding> = serde_json::from_str(&findings).ok()?;
             let mut findings: Vec<_> = saved.iter().map(Finding::shown).collect();
             findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity));

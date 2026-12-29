@@ -107,6 +107,8 @@ export interface SkillFinding {
 export type SkillScan =
   | { state: 'off' }
   | { state: 'pending' }
+  /** The installer won't install it; `reason` completes "It can't be installed because …". */
+  | { state: 'refused'; reason: string }
   | {
       state: 'done'
       /** Most severe first. */

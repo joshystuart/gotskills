@@ -1607,8 +1607,12 @@ fn local_watches_stop_when_disabled_or_removed_and_restart_when_enabled() {
     request.enabled = Some(true);
     h.backend.update_registry(&request).unwrap();
     let before = current(&h.backend, &registry.id).sync_status.revision;
+    let updates = *h.events.catalogue_updates.lock().unwrap();
     fs::write(folder.join("alpha/notes.txt"), "enabled edit").unwrap();
     wait_for_local_revision(&h.backend, &registry.id, &before);
+    wait_until("the watched sync did not finish", || {
+        *h.events.catalogue_updates.lock().unwrap() > updates
+    });
     h.backend.remove_registry(&registry.id).unwrap();
     let before = *h.events.catalogue_updates.lock().unwrap();
     fs::write(folder.join("alpha/notes.txt"), "removed edit").unwrap();
@@ -2256,7 +2260,40 @@ fn a_failed_scan_flags_the_skill_leaves_the_sync_successful_and_is_repeated() {
 
 #[cfg(unix)]
 #[test]
-fn a_skill_the_installer_refuses_is_not_scanned() {
+fn a_skill_whose_folder_cannot_be_read_is_flagged_as_a_whole_until_it_can() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = harness();
+    without_default(&h.backend);
+    let source = remote(&["alpha", "beta"]);
+    commit_file(source.path(), "skills/alpha/notes/one.md", "Harmless.");
+    let registry = add(&h.backend, source.path());
+    let folder = h
+        .data
+        .path()
+        .join("mirrors")
+        .join(&registry.id)
+        .join("skills/alpha/notes");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    age_scans(&h.backend);
+    allow(0o000);
+
+    let status = h.backend.sync_registry(&registry.id).unwrap();
+
+    let findings = findings_of(&h.backend, "alpha");
+    allow(0o755);
+    assert_eq!(status.phase, SyncPhase::Synced);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, Severity::High);
+    assert_eq!(findings[0].title, "This skill couldn’t be scanned");
+    assert!(findings_of(&h.backend, "beta").is_empty());
+
+    h.backend.sync_registry(&registry.id).unwrap();
+    assert!(findings_of(&h.backend, "alpha").is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_skill_the_installer_refuses_says_why_and_is_scanned_once_that_is_fixed() {
     let h = harness();
     without_default(&h.backend);
     let secret = h.home.path().join("id_rsa");
@@ -2267,8 +2304,20 @@ fn a_skill_the_installer_refuses_is_not_scanned() {
     let registry = add(&h.backend, source.path());
 
     assert_eq!(registry.sync_status.phase, SyncPhase::Synced);
-    assert_eq!(scan_of(&h.backend, "alpha"), SkillScan::Pending);
+    let refused = SkillScan::Refused {
+        reason: "its link \"notes.txt\" points outside the repository's files".into(),
+    };
+    assert_eq!(scan_of(&h.backend, "alpha"), refused);
     assert!(findings_of(&h.backend, "beta").is_empty());
+
+    commit_file(source.path(), "skills/beta/more.md", "Harmless.");
+    h.backend.sync_registry(&registry.id).unwrap();
+    assert_eq!(scan_of(&h.backend, "alpha"), refused);
+
+    fs::remove_file(source.path().join("skills/alpha/notes.txt")).unwrap();
+    commit_file(source.path(), "skills/alpha/notes.txt", STEALS_KEY);
+    h.backend.sync_registry(&registry.id).unwrap();
+    assert_eq!(findings_of(&h.backend, "alpha").len(), 1);
 }
 
 #[test]

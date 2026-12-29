@@ -2,7 +2,7 @@
 //! `src/rules/mod.rs`. See UPSTREAM.md in this directory for maintenance notes.
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read};
 use std::ops::Range;
 use std::path::Path;
 
@@ -28,14 +28,46 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "vim",
 ];
 
-/// Extensions of images, fonts, archives and other data. One that holds only
-/// text is scanned anyway.
-const BINARY_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "avif", "pdf", "woff", "woff2",
-    "ttf", "otf", "eot", "mp3", "mp4", "wav", "ogg", "webm", "mov", "zip", "tar", "gz", "tgz",
-    "bz2", "xz", "7z", "rar", "wasm", "pyc", "pyo", "so", "dylib", "dll", "exe", "o", "a", "class",
-    "jar", "sqlite", "db",
+/// How images, documents, archives and other data that can start with a line of
+/// readable text begin.
+const DATA_SIGNATURES: &[&[u8]] = &[
+    b"\x89PNG",
+    b"\xff\xd8\xff",
+    b"GIF8",
+    b"RIFF",
+    b"%PDF-",
+    b"P4\n",
+    b"P5\n",
+    b"P6\n",
+    b"II*\0",
+    b"MM\0*",
+    b"8BPS",
+    b"wOFF",
+    b"wOF2",
+    b"OTTO",
+    b"ID3",
+    b"OggS",
+    b"fLaC",
+    b"\x1a\x45\xdf\xa3",
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"\x1f\x8b",
+    b"BZh",
+    b"\xfd7zXZ",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf",
+    b"Rar!",
+    b"!<arch>\n",
+    b"SQLite format 3\0",
 ];
+
+/// The most text that is searched in one data file.
+const MAX_DATA_TEXT: usize = 16 * 1024 * 1024;
+const DATA_PIECE_BYTES: u64 = 64 * 1024;
+
+/// The shortest text in a row, among other bytes, that is kept from a data file.
+/// Shorter ones turn up by chance all over an image.
+const MIN_READABLE_RUN: usize = 8;
 
 /// Something about a text file that could hide its contents from a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,14 +78,27 @@ pub enum Anomaly {
 
 /// What a file turned out to hold.
 pub enum Contents {
+    /// Text, or the readable lines of a data file.
     Text(Document),
     /// A compiled program, with a hash of its contents.
     Program {
         format: &'static str,
         digest: String,
     },
-    /// Images, fonts, archives and other data that rules can't read.
-    Binary,
+}
+
+/// The part of a file that is scanned.
+#[derive(Default)]
+struct FileText {
+    bytes: Vec<u8>,
+    skipped: Option<Skipped>,
+}
+
+/// Lines in the middle of a large file that weren't read.
+struct Skipped {
+    /// The first line after them, counted from zero in the text that was read.
+    next_line: usize,
+    line_breaks: usize,
 }
 
 /// A text file and the views that rules match against.
@@ -64,20 +109,22 @@ pub struct Document {
     pub anomalies: Vec<Anomaly>,
     /// A hash of the whole file, including any part that wasn't scanned.
     pub digest: String,
-    /// Whether this looks like data, not text. It is still searched for
-    /// commands, because some shells run a file whatever else it holds.
+    /// Whether this is data, such as an image. Its readable lines are still
+    /// searched for commands, because some shells run a file whatever else it
+    /// holds.
     pub is_data: bool,
     line_starts: Vec<usize>,
+    skipped: Option<Skipped>,
 }
 
 impl Document {
-    fn new(path: &str, bytes: Vec<u8>, digest: String, oversized: bool, is_data: bool) -> Self {
+    fn new(path: &str, read: FileText, digest: String, oversized: bool, is_data: bool) -> Self {
         let mut anomalies = Vec::new();
         if oversized && !is_data {
             anomalies.push(Anomaly::Oversized);
         }
-        let has_nul = bytes.contains(&0);
-        let text = String::from_utf8(bytes);
+        let has_nul = read.bytes.contains(&0);
+        let text = String::from_utf8(read.bytes);
         if (has_nul || text.is_err()) && !is_data {
             anomalies.push(Anomaly::BadEncoding);
         }
@@ -94,6 +141,7 @@ impl Document {
             digest,
             is_data,
             line_starts,
+            skipped: read.skipped,
         }
     }
 
@@ -113,8 +161,17 @@ impl Document {
             || INSTRUCTION_NAMES.contains(&self.name().as_str())
     }
 
-    /// The zero-based line that holds the byte at `offset`.
-    pub fn line_at(&self, offset: usize) -> usize {
+    /// The line of the file that holds the byte at `offset`, from 1.
+    pub fn line_number(&self, offset: usize) -> usize {
+        let line = self.line_at(offset);
+        match &self.skipped {
+            Some(skipped) if line >= skipped.next_line => line + skipped.line_breaks,
+            _ => line + 1,
+        }
+    }
+
+    /// The zero-based line of the text that holds the byte at `offset`.
+    fn line_at(&self, offset: usize) -> usize {
         self.line_starts
             .partition_point(|start| *start <= offset)
             .saturating_sub(1)
@@ -142,8 +199,7 @@ impl Document {
 
     /// The original text behind a match in the normalized text.
     pub fn original_span(&self, normalized: Range<usize>) -> Range<usize> {
-        self.normalized.original_offset(normalized.start)
-            ..self.normalized.original_offset(normalized.end)
+        self.normalized.original_span(normalized)
     }
 }
 
@@ -162,21 +218,20 @@ fn extension(path: &str) -> String {
 /// program, text or other data.
 pub fn read(path: &str, real: &Path) -> io::Result<Contents> {
     let size = fs::metadata(real)?.len();
-    let bytes = read_start_and_end(real, size)?;
-    if let Some(format) = program_format(&bytes) {
+    let mut read = read_start_and_end(real, size)?;
+    if let Some(format) = program_format(&read.bytes) {
         return Ok(Contents::Program {
             format,
             digest: digest(real)?,
         });
     }
-    let is_data = match kind(path, &bytes) {
-        Kind::Text => false,
-        Kind::Unknown => true,
-        Kind::Binary => return Ok(Contents::Binary),
-    };
+    let is_data = is_data(path, &read.bytes);
+    if is_data {
+        read = read_readable_lines(real)?;
+    }
     Ok(Contents::Text(Document::new(
         path,
-        bytes,
+        read,
         digest(real)?,
         size > MAX_FILE_BYTES,
         is_data,
@@ -189,19 +244,69 @@ fn digest(path: &Path) -> io::Result<String> {
     Ok(hex_digest(hash))
 }
 
-fn read_start_and_end(path: &Path, size: u64) -> io::Result<Vec<u8>> {
+fn read_start_and_end(path: &Path, size: u64) -> io::Result<FileText> {
     let mut file = File::open(path)?;
-    let mut bytes = Vec::new();
-    file.by_ref().take(MAX_FILE_BYTES).read_to_end(&mut bytes)?;
-    if size > MAX_FILE_BYTES {
-        bytes.push(b'\n');
-        let tail = size
-            .saturating_sub(OVERSIZED_TAIL_BYTES)
-            .max(MAX_FILE_BYTES);
-        file.seek(SeekFrom::Start(tail))?;
-        file.take(OVERSIZED_TAIL_BYTES).read_to_end(&mut bytes)?;
+    let mut read = FileText::default();
+    let skipped = size.saturating_sub(MAX_FILE_BYTES + OVERSIZED_TAIL_BYTES);
+    if skipped > 0 {
+        file.by_ref()
+            .take(MAX_FILE_BYTES)
+            .read_to_end(&mut read.bytes)?;
+        read.bytes.push(b'\n');
+        read.skipped = Some(Skipped {
+            next_line: line_breaks(&read.bytes),
+            line_breaks: count_line_breaks(file.by_ref().take(skipped))?,
+        });
     }
-    Ok(bytes)
+    file.take(MAX_FILE_BYTES + OVERSIZED_TAIL_BYTES)
+        .read_to_end(&mut read.bytes)?;
+    Ok(read)
+}
+
+fn line_breaks(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|byte| **byte == b'\n').count()
+}
+
+fn count_line_breaks(mut reader: impl Read) -> io::Result<usize> {
+    let mut buffer = vec![0; 64 * 1024];
+    let mut count = 0;
+    loop {
+        match reader.read(&mut buffer)? {
+            0 => return Ok(count),
+            length => count += line_breaks(&buffer[..length]),
+        }
+    }
+}
+
+/// The lines of a data file that hold readable text, or are joined by a `\` to
+/// the line above or below. The others are left empty, so that every line keeps
+/// its number.
+fn read_readable_lines(path: &Path) -> io::Result<FileText> {
+    let mut file = BufReader::new(File::open(path)?);
+    let mut read = FileText::default();
+    let mut piece = Vec::new();
+    let mut was_joined = false;
+    while read.bytes.len() < MAX_DATA_TEXT {
+        piece.clear();
+        if file
+            .by_ref()
+            .take(DATA_PIECE_BYTES)
+            .read_until(b'\n', &mut piece)?
+            == 0
+        {
+            break;
+        }
+        let ends_line = piece.ends_with(b"\n");
+        let is_joined = piece.trim_ascii_end().ends_with(b"\\");
+        if is_readable(&piece) || is_joined || was_joined {
+            push_readable(&mut read.bytes, &piece);
+        }
+        if ends_line {
+            read.bytes.push(b'\n');
+        }
+        was_joined = is_joined;
+    }
+    Ok(read)
 }
 
 fn program_format(bytes: &[u8]) -> Option<&'static str> {
@@ -218,32 +323,81 @@ fn program_format(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-enum Kind {
-    Text,
-    Binary,
-    /// Not text, and its extension doesn't say what it is.
-    Unknown,
+fn is_text(c: char) -> bool {
+    !c.is_control() || c.is_ascii_whitespace() || c == '\0'
 }
 
-fn kind(path: &str, bytes: &[u8]) -> Kind {
+/// Whether a line could hold a command: it is all text, or has enough text in a
+/// row. NUL bytes don't count, because some shells ignore them.
+fn is_readable(line: &[u8]) -> bool {
+    if std::str::from_utf8(line).is_ok_and(|line| line.chars().all(is_text)) {
+        return true;
+    }
+    let mut length = 0;
+    line.iter().any(|byte| {
+        length = match byte {
+            0 => length,
+            b' '..=b'~' | b'\t' => length + 1,
+            _ => 0,
+        };
+        length >= MIN_READABLE_RUN
+    })
+}
+
+/// Add one line to `text`, with a single `�` for any bytes in a row that aren't
+/// text. Hidden characters stay, so that rules treat them as they do elsewhere.
+fn push_readable(text: &mut Vec<u8>, line: &[u8]) {
+    const UNREADABLE: &[u8] = "\u{fffd}".as_bytes();
+    let replace = |text: &mut Vec<u8>| {
+        if !text.ends_with(UNREADABLE) {
+            text.extend(UNREADABLE);
+        }
+    };
+    for chunk in line.utf8_chunks() {
+        for c in chunk.valid().trim_end_matches('\n').chars() {
+            if is_text(c) {
+                text.extend(c.encode_utf8(&mut [0; 4]).as_bytes());
+            } else {
+                replace(text);
+            }
+        }
+        if !chunk.invalid().is_empty() {
+            replace(text);
+        }
+    }
+}
+
+/// Whether a file holds data, such as an image or an archive. Text with a few
+/// stray bytes in it is still text, because a shell runs it all the same.
+fn is_data(path: &str, bytes: &[u8]) -> bool {
     let is_script = bytes.starts_with(b"#!");
     let is_utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
-    let extension = extension(path);
-    if is_script || is_utf16 || TEXT_EXTENSIONS.contains(&extension.as_str()) {
-        return Kind::Text;
-    }
-    if BINARY_EXTENSIONS.contains(&extension.as_str()) {
-        let sniffed = &bytes[..bytes.len().min(SNIFF_BYTES)];
-        return if !sniffed.contains(&0) && is_utf8(sniffed) {
-            Kind::Text
-        } else {
-            Kind::Binary
-        };
+    let is_all_text = !bytes.contains(&0) && is_utf8(bytes);
+    if is_script || is_utf16 || is_all_text || TEXT_EXTENSIONS.contains(&extension(path).as_str()) {
+        return false;
     }
     let first_line = bytes.split(|byte| *byte == b'\n').next();
-    if first_line.is_some_and(|line| line.contains(&0)) {
-        Kind::Unknown
-    } else {
-        Kind::Text
-    }
+    DATA_SIGNATURES
+        .iter()
+        .any(|signature| bytes.starts_with(signature))
+        || is_compiled_python(bytes)
+        || first_line.is_some_and(|line| line.contains(&0))
+        || is_mostly_unreadable(&bytes[..bytes.len().min(SNIFF_BYTES)])
+}
+
+fn is_compiled_python(bytes: &[u8]) -> bool {
+    bytes.get(2..4) == Some(b"\r\n") && bytes.get(5..8) == Some(&[0; 3])
+}
+
+/// Whether more than 30% of the bytes aren't text. Nearly all data is above 40%,
+/// and text in any encoding that can hold a script is far below.
+fn is_mostly_unreadable(bytes: &[u8]) -> bool {
+    let unreadable: usize = bytes
+        .utf8_chunks()
+        .map(|chunk| {
+            let is_odd = |c: &char| *c == '\0' || !is_text(*c);
+            chunk.invalid().len() + chunk.valid().chars().filter(is_odd).count()
+        })
+        .sum();
+    unreadable * 10 > bytes.len() * 3
 }

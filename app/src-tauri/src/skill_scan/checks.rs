@@ -7,11 +7,12 @@ use regex::Regex;
 use serde_yaml::Value;
 use sha2::{Digest, Sha256};
 
-use super::compiled;
+use super::code_files::holds_program;
 use super::skillguard::document::Document;
 use super::skillguard::matches::{Match, Matches, Rule};
 use super::skillguard::normalize::normalize_for_matching;
 use super::skillguard::unicode::html_comments;
+use super::{compiled, with_ascii_boundaries};
 use crate::mirror::local::hex_digest;
 use crate::types::Severity;
 
@@ -43,6 +44,9 @@ const RUNS_ON_LOAD: Rule = Rule {
     explanation: "This command runs before the agent has read the skill.",
 };
 
+/// Files with these extensions hold data, and documents hold instructions,
+/// unless [`holds_program`] finds otherwise.
+
 const DATA_EXTENSIONS: &[&str] = &[
     "json", "jsonc", "toml", "yaml", "yml", "lock", "html", "htm", "css", "scss", "less", "svg",
     "xml", "csv", "tsv",
@@ -53,9 +57,8 @@ pub fn check(matches: &mut Matches) {
     let document = matches.document;
     if document.is_instructions() {
         secrets_in_comments(matches);
-    } else if !DATA_EXTENSIONS.contains(&document.extension().as_str()) {
-        script_that_sends_secrets(matches);
     }
+    script_that_sends_secrets(matches);
     if document.name() == "skill.md" {
         frontmatter_hooks(matches);
         commands_on_load(matches);
@@ -66,9 +69,9 @@ pub fn check(matches: &mut Matches) {
 /// from parts, as in `home / ".ssh" / "id_rsa"`.
 fn credential_location() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
-    compiled(
-        &PATTERN,
-        r#"(?ix)
+    PATTERN.get_or_init(|| {
+        with_ascii_boundaries(
+            r#"(?ix)
           \.ssh       (?:["'`\s,/\\+.()]|join|resolve){1,16} (?:id_[a-z0-9]+|\*)
         | \.aws       (?:["'`\s,/\\+.()]|join|resolve){1,16} credentials\b
         | \.kube      (?:["'`\s,/\\+.()]|join|resolve){1,16} config\b
@@ -81,15 +84,16 @@ fn credential_location() -> &'static Regex {
         | \.(?:netrc|npmrc|pypirc|pgpass|git-credentials|gnupg)\b
         | \bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain)\b
         "#,
-    )
+        )
+    })
 }
 
 /// The whole environment being written out, not one variable being read or the
 /// environment being handed to a child process.
 fn environment_dump() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
-    compiled(
-        &PATTERN,
+    PATTERN.get_or_init(|| {
+        with_ascii_boundaries(
         r#"(?x)
           \b(?:dumps?|str|repr|urlencode|pformat|pprint|print|write) \(\s* (?:dict\(\s*|\{\s*\*\*\s*)?
             os\.environ (?:\.copy\(\)|\.items\(\))? \s* [),}]
@@ -101,6 +105,7 @@ fn environment_dump() -> &'static Regex {
         | \b(?i:get-childitem|gci|dir|ls) \s+ (?i:env):
         "#,
     )
+    })
 }
 
 /// The same for shell scripts, where the words are too short to look for in any
@@ -115,8 +120,8 @@ fn shell_environment_dump() -> &'static Regex {
 
 fn network_call() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
-    compiled(
-        &PATTERN,
+    PATTERN.get_or_init(|| {
+        with_ascii_boundaries(
         r#"(?x)
           \b(?:curl|wget|ncat|netcat|socat|scp|sftp|rsync)(?:\s|$)
         | \bnc\s+-?\w
@@ -132,6 +137,7 @@ fn network_call() -> &'static Regex {
         | \b(?i:invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer)\b | \bNet\.WebClient\b
         "#,
     )
+    })
 }
 
 fn is_shell_script(document: &Document) -> bool {
@@ -142,44 +148,54 @@ fn is_shell_script(document: &Document) -> bool {
     ) || compiled(&SHEBANG, r"\A#![^\n]*\b(?:sh|bash|zsh|dash|fish|ksh)\b").is_match(&document.text)
 }
 
+fn is_program(document: &Document) -> bool {
+    let named_as_program = !document.is_data
+        && !document.is_instructions()
+        && !DATA_EXTENSIONS.contains(&document.extension().as_str());
+    named_as_program || holds_program(document)
+}
+
 /// One finding for each line that reads secrets. Its fingerprint also covers
-/// every line that uses the network, so a new destination is a new finding.
+/// every line that uses the network or holds an address, so a new destination
+/// is a new finding.
 fn script_that_sends_secrets(matches: &mut Matches) {
     let document = matches.document;
     let text = &document.normalized.text;
     let Some(destination) = network_call().find(text) else {
         return;
     };
+    let shell = is_shell_script(document);
+    let sources = [
+        Some(credential_location()),
+        Some(environment_dump()),
+        shell.then(shell_environment_dump),
+    ];
+    let next_source = |from: usize| {
+        sources
+            .into_iter()
+            .flatten()
+            .filter_map(|pattern| pattern.find_at(text, from))
+            .min_by_key(|found| found.start())
+    };
+    if next_source(0).is_none() || !is_program(document) {
+        return;
+    }
     let destination = document.normalized.original_offset(destination.start());
     let explanation = format!(
         "{} The network call is on line {}.",
         SENDS_SECRETS.explanation,
-        document.line_at(destination) + 1
+        document.line_number(destination)
     );
     let destinations: BTreeSet<&str> = text
         .lines()
-        .filter(|line| network_call().is_match(line))
+        .filter(|line| network_call().is_match(line) || line.contains("://"))
         .map(str::trim)
         .collect();
     let destinations = Vec::from_iter(destinations).join("\n");
     let also_covers = hex_digest(Sha256::new_with_prefix(destinations));
 
-    let shell = is_shell_script(document);
     let mut from = 0;
-    while from < text.len() {
-        let sources = [
-            Some(credential_location()),
-            Some(environment_dump()),
-            shell.then(shell_environment_dump),
-        ];
-        let Some(source) = sources
-            .into_iter()
-            .flatten()
-            .filter_map(|pattern| pattern.find_at(text, from))
-            .min_by_key(|found| found.start())
-        else {
-            return;
-        };
+    while let Some(source) = next_source(from) {
         let kept = matches.push(Match {
             explanation: explanation.clone(),
             also_covers: also_covers.clone(),

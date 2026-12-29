@@ -54,7 +54,7 @@ use crate::registries::{
 use crate::registry_url::canonicalize_registry_url;
 use crate::skill_scan::{
     scan_skill,
-    store::{save_scan, skills_to_scan, SkillToScan},
+    store::{save_scan, skills_to_scan, Outcome, SkillToScan},
     ScannedFiles,
 };
 use crate::telemetry::TelemetryEventType;
@@ -460,14 +460,16 @@ impl Backend {
             &skill.folder_name,
         )?;
         let mirror_path = self.paths.mirror(&registry.id);
-        let (scan, has_links) =
-            match SkillTree::from_mirror(registry.source, &mirror_path, &skill_dir) {
-                Ok(tree) => (scan_skill(&tree, &skill.content_hash), tree.has_links()),
-                Err(RefusedSkill::Io(_)) => (ScannedFiles::failed(&skill.content_hash), true),
-                Err(_) => return Ok(()),
-            };
+        let tree = SkillTree::from_mirror(registry.source, &mirror_path, &skill_dir);
+        let has_links = !matches!(&tree, Ok(tree) if !tree.has_links());
         let linked_revision = has_links.then_some(revision);
-        save_scan(&self.db(), &registry.id, skill, linked_revision, &scan)
+        let version = format!("{} {}", skill.content_hash, linked_revision.unwrap_or(""));
+        let outcome = match tree {
+            Ok(tree) => Outcome::Scanned(scan_skill(&tree, &version)),
+            Err(RefusedSkill::Io(_)) => Outcome::Scanned(ScannedFiles::failed(&version)),
+            Err(refused) => Outcome::Refused(refused.to_string()),
+        };
+        save_scan(&self.db(), &registry.id, skill, linked_revision, &outcome)
     }
 
     /// Scan the current snapshot of every enabled registry, without a sync.

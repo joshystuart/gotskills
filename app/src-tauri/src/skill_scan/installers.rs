@@ -15,6 +15,7 @@ use super::compiled;
 /// an address on shared hosting where someone else can claim a lapsed name.
 pub const BUILT_IN: &[(&str, &str)] = &[
     ("Claude Code", "https://claude.ai/install.sh"),
+    ("Claude Code", "https://claude.ai/install.ps1"),
     (
         "Anthropic CLI",
         "https://platform.claude.com/install/ant.sh",
