@@ -237,11 +237,17 @@ fn stands_alone(before: &str, after: &str) -> bool {
     })
 }
 
-/// Whether text in backticks is inline code in prose, or run by the shell that
-/// reads the line. In a program it is a string, which can be passed on with a
-/// list of arguments or an object of options that change what it does.
+/// Whether text in backticks is inline code in prose. In a program it is a
+/// string, which can be joined to others or passed on with options, and in a
+/// shell an earlier command on the line can change what it runs.
 fn is_inline_code(before: &str, rest: &str) -> bool {
-    !before.contains(['[', '{']) && !rest.contains(['[', '{'])
+    static INLINE_CODE: OnceLock<Regex> = OnceLock::new();
+    static PROSE: OnceLock<Regex> = OnceLock::new();
+    static PROGRAM: OnceLock<Regex> = OnceLock::new();
+    let words = compiled(&INLINE_CODE, r"`[^`]*`").replace_all(before, "");
+    let prose = compiled(&PROSE, r"\A[\w\s.,:?!'‘’“”*#>/()|\-–—]*\z");
+    let program = compiled(&PROGRAM, r"\|\||\?\.|\.\w+\s*\(|\)\s*\(|\)\s*\z");
+    prose.is_match(&words) && !program.is_match(&words) && !rest.contains(['(', '[', '{'])
 }
 
 /// Whether other quoted text is run by a plain shell, or is the only argument of
