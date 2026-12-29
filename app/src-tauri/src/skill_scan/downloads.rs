@@ -333,9 +333,11 @@ fn after_closing_quote<'a>(quote: &str, after: &'a str) -> Option<&'a str> {
 
 /// Downloads piped into fixed Python code that only parses them as JSON, up to
 /// the end of that code. Only a few of curl's options are allowed: many others
-/// save a file, and Python would import a `json.py` from the current folder.
+/// save a file, and Python would import a `json.py` from the current folder. A
+/// word can't be split over two lines, because a shell would join it again.
 fn json_readers(document: &Document) -> Vec<Range<usize>> {
     static PIPED: OnceLock<Regex> = OnceLock::new();
+    static SPLIT_WORD: OnceLock<Regex> = OnceLock::new();
     let piped = compiled(
         &PIPED,
         r#"(?x)
@@ -345,6 +347,7 @@ fn json_readers(document: &Document) -> Vec<Range<usize>> {
           \s+ (?: "https?://(?:[^"`$\s]|\$[\w{])+" | 'https?://[^'\s]+' | https?://(?:[^\s"'`$()|;&<>\\]|\$[\w{]|<[\w-]+>/)+ )
           \s* \| \s* python3?\b"#,
     );
+    let split_word = compiled(&SPLIT_WORD, r"\S\\\r?\n\S");
     let text = &document.normalized.text;
     piped
         .find_iter(text)
@@ -355,6 +358,7 @@ fn json_readers(document: &Document) -> Vec<Range<usize>> {
             let before = as_written(document, line_start(text, range.start)..range.start);
             let after = as_written(document, end..line_end(text, end));
             (as_written(document, range.clone()) == text[range.clone()]
+                && !split_word.is_match(&document.text[document.original_span(range.clone())])
                 && output_is_kept(&before, &after))
             .then_some(range)
         })
