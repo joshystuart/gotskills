@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
-import type {
-  AutoUpdateResult,
-  CatalogueSnapshot,
-  InstallRequest,
-  InstallResult,
-  InstallTargetId,
-  InstallTargetStatus,
-  RegistryMenuAction,
-  RegistryRecord,
-  RendererApi,
-  SkillSummary,
-  SupportedAgent,
-  SyncStatus,
+import {
+  FlaggedSkillError,
+  type AutoUpdateResult,
+  type CatalogueSnapshot,
+  type InstallRequest,
+  type InstallResult,
+  type InstallTargetId,
+  type InstallTargetStatus,
+  type RegistryMenuAction,
+  type RegistryRecord,
+  type RendererApi,
+  type SkillSummary,
+  type SupportedAgent,
+  type SyncStatus,
 } from '../../shared/ipc'
 import { deriveInstallWork, runBulkInstall } from './bulkInstall'
 import { deriveUninstallWork, runBulkUninstall } from './bulkUninstall'
 import { runBulkUpdate } from './bulkUpdate'
 import { AppearanceSettings } from './AppearanceSettings'
+import { findingsToAccept } from './findings'
 import { applyFontSize } from './fontSize'
 import { SecurityFindings } from './SecurityFindings'
 import { SecuritySettings } from './SecuritySettings'
@@ -30,6 +32,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import type { AddRegistrySource } from './AddRegistryRow'
 import { SettingsView } from './SettingsView'
 import { Sidebar } from './Sidebar'
+import { SkillActionDialog, type PendingSkillAction, type SkillAction } from './SkillActionDialog'
 import { SkillDetailPanel } from './SkillDetailPanel'
 import { SkillFilesSection, type OpenFile } from './SkillFilesSection'
 import {
@@ -104,7 +107,7 @@ export function App({ api }: AppProps): JSX.Element {
   const [lastInstall, setLastInstall] = useState<InstallResult | null>(null)
   const [acknowledgedStale, setAcknowledgedStale] = useState(false)
   const [pendingRemoval, setPendingRemoval] = useState<InstallTargetId[] | null>(null)
-  const [pendingReplace, setPendingReplace] = useState<InstallTargetId[] | null>(null)
+  const [pendingAction, setPendingAction] = useState<PendingSkillAction | null>(null)
   const [pendingRegistryRemoval, setPendingRegistryRemoval] = useState<RegistryRecord | null>(null)
   const [highlightedRegistryId, setHighlightedRegistryId] = useState<string | null>(null)
   const [openFile, setOpenFile] = useState<(OpenFile & { skillId: string }) | null>(null)
@@ -264,7 +267,7 @@ export function App({ api }: AppProps): JSX.Element {
 
   const confirmOpen =
     pendingRemoval !== null ||
-    pendingReplace !== null ||
+    pendingAction !== null ||
     pendingBulkReplace ||
     pendingBulkUninstall ||
     pendingRegistryRemoval !== null
@@ -705,50 +708,75 @@ export function App({ api }: AppProps): JSX.Element {
     return req
   }
 
-  async function runInstall(
-    installTargets: InstallTargetId[],
-    replaceTargets: InstallTargetId[] = []
+  /** Start an action on the selected Skill, asking first when it replaces one or has findings. */
+  function startAction(action: SkillAction, actionTargets: InstallTargetId[] = []): void {
+    if (!selected || (action !== 'accept' && actionTargets.length === 0)) return
+    const findings = findingsToAccept(selected.scan)
+    const next = { action, skill: selected, targets: actionTargets, findings }
+    if (findings.length > 0 || action === 'replace') setPendingAction(next)
+    else void runAction(next)
+  }
+
+  async function onConfirmAction(
+    confirmed: PendingSkillAction,
+    trustAddresses: string[]
   ): Promise<void> {
-    setPendingReplace(null)
-    if (!selected || installTargets.length === 0) return
-    const revision = revisionFor(selected)
-    if (!revision) {
+    setPendingAction(null)
+    await runAction(confirmed, trustAddresses)
+  }
+
+  /** Accept the findings the user was shown, if any, then do what they asked for. */
+  async function runAction(
+    { action, skill, targets: actionTargets, findings }: PendingSkillAction,
+    trustAddresses: string[] = []
+  ): Promise<void> {
+    const revision = revisionFor(skill)
+    if (!revision && action !== 'accept') {
       setInstallError('Catalogue has no synced revision yet. Refresh and try again.')
       return
     }
     setInstalling(true)
     setInstallError(null)
     try {
-      const result = await api.install(
-        buildInstallRequest(selected, installTargets, revision, replaceTargets)
-      )
-      setLastInstall(result)
+      if (findings.length > 0) {
+        await api.acceptFindings({
+          registryId: skill.registryId,
+          folderName: skill.folderName,
+          fingerprints: findings.map((finding) => finding.fingerprint),
+          trustAddresses,
+        })
+      }
+      if (revision && action !== 'accept') {
+        const replaceTargets = action === 'replace' ? actionTargets : []
+        const request = buildInstallRequest(skill, actionTargets, revision, replaceTargets)
+        const repairs = action === 'update' || action === 'repair'
+        setLastInstall(repairs ? await api.repair(request) : await api.install(request))
+      }
       await loadCatalogue()
     } catch (err) {
-      setInstallError(errorMessage(err))
+      const asked =
+        err instanceof FlaggedSkillError && (await askAgain(action, skill, actionTargets))
+      if (!asked) setInstallError(errorMessage(err))
     } finally {
       setInstalling(false)
     }
   }
 
-  async function runRepair(repairTargets: InstallTargetId[]): Promise<void> {
-    if (!selected || repairTargets.length === 0) return
-    const revision = revisionFor(selected)
-    if (!revision) {
-      setInstallError('Catalogue has no synced revision yet. Refresh and try again.')
-      return
-    }
-    setInstalling(true)
-    setInstallError(null)
-    try {
-      const result = await api.repair(buildInstallRequest(selected, repairTargets, revision))
-      setLastInstall(result)
-      await loadCatalogue()
-    } catch (err) {
-      setInstallError(errorMessage(err))
-    } finally {
-      setInstalling(false)
-    }
+  /**
+   * The backend found something the user hasn't been shown: show it, for the same action. False
+   * when there is nothing to show.
+   */
+  async function askAgain(
+    action: SkillAction,
+    refused: SkillSummary,
+    actionTargets: InstallTargetId[]
+  ): Promise<boolean> {
+    const snapshot = await loadCatalogue().catch(() => null)
+    const skill = snapshot?.skills.find((s) => s.id === refused.id)
+    const findings = skill ? findingsToAccept(skill.scan) : []
+    if (!skill || findings.length === 0) return false
+    setPendingAction({ action, skill, targets: actionTargets, findings })
+    return true
   }
 
   async function runUninstall(targetsToRemove: InstallTargetId[]): Promise<void> {
@@ -977,7 +1005,7 @@ export function App({ api }: AppProps): JSX.Element {
                 updateDisabled={repairDisabled}
                 onUpdate={(reviewed) => {
                   setReviewRequested(false)
-                  void runRepair(reviewed)
+                  startAction('update', reviewed)
                 }}
                 onClose={() => setReviewRequested(false)}
               />
@@ -1008,9 +1036,9 @@ export function App({ api }: AppProps): JSX.Element {
                     disabled: installDisabled,
                     installing,
                     updateTargets,
-                    onInstall: runInstall,
-                    onUpdate: runRepair,
-                    onReplace: setPendingReplace,
+                    onInstall: (chosen) => startAction('install', chosen),
+                    onUpdate: (chosen) => startAction('update', chosen),
+                    onReplace: (chosen) => startAction('replace', chosen),
                     onReview: () => setReviewRequested(true),
                   }}
                   repairRemove={{
@@ -1018,7 +1046,7 @@ export function App({ api }: AppProps): JSX.Element {
                     repairDisabled,
                     removeTargets,
                     removeDisabled: busy,
-                    onRepair: runRepair,
+                    onRepair: (chosen) => startAction('repair', chosen),
                     onRemove: setPendingRemoval,
                   }}
                   fileViewerOpen={shownFile !== null}
@@ -1030,6 +1058,12 @@ export function App({ api }: AppProps): JSX.Element {
                       skill={selected}
                       onOpenFile={(path, line) => showFile({ path, line })}
                       onOpenSettings={openSettings}
+                      onAccept={
+                        selected.orphaned || selected.softDeleted
+                          ? undefined
+                          : () => startAction('accept')
+                      }
+                      acceptDisabled={busy}
                     />
                   }
                   filesSection={
@@ -1064,23 +1098,14 @@ export function App({ api }: AppProps): JSX.Element {
         </ConfirmDialog>
       ) : null}
 
-      {pendingReplace && selected ? (
-        <ConfirmDialog
-          title="Replace skill?"
-          confirmLabel="Replace"
-          confirmDisabled={busy}
-          onConfirm={() => void runInstall(pendingReplace, pendingReplace)}
-          onCancel={() => setPendingReplace(null)}
-        >
-          <p>
-            Install “{selected.name}” from {selected.registryLabel} over the skill already in:
-          </p>
-          <ul className="modal-list">
-            {pendingReplace.map((target) => (
-              <li key={target}>{replaceTargetLabel(targets, selected, target)}</li>
-            ))}
-          </ul>
-        </ConfirmDialog>
+      {pendingAction ? (
+        <SkillActionDialog
+          pending={pendingAction}
+          targets={targets}
+          busy={busy}
+          onConfirm={(trustAddresses) => void onConfirmAction(pendingAction, trustAddresses)}
+          onCancel={() => setPendingAction(null)}
+        />
       ) : null}
 
       {pendingBulkReplace ? (

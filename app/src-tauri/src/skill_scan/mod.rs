@@ -5,6 +5,7 @@
 
 mod checks;
 mod code_files;
+pub mod decisions;
 mod downloads;
 mod excerpt;
 pub mod installers;
@@ -17,6 +18,7 @@ pub mod store;
 mod tests;
 
 use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -29,6 +31,7 @@ use crate::installer::skill_tree::SkillTree;
 use crate::mirror::local::{hash_field, hex_digest};
 use crate::types::{Severity, SkillFinding};
 use excerpt::{excerpt, visible};
+use installers::TrustedInstallers;
 use skillguard::document::{self, Contents, Document};
 use skillguard::matches::{Match, Matches, Rule};
 
@@ -99,30 +102,34 @@ pub struct Finding {
 }
 
 impl Finding {
-    /// The finding with trust in installers applied.
-    pub fn shown(&self) -> SkillFinding {
-        let download = self.download.as_ref();
-        let address = download.and_then(|download| download.address.clone());
-        let tool = address
+    /// The finding with the user's decisions applied. `accepted` holds the
+    /// fingerprints accepted in its skill.
+    pub fn shown(
+        &self,
+        trusted: &TrustedInstallers,
+        accepted: Option<&HashSet<String>>,
+    ) -> SkillFinding {
+        let address = self.download.as_ref().and_then(|it| it.address.clone());
+        let is_trustable = self.download.as_ref().is_some_and(|it| it.trustable);
+        let trusted = address
             .as_deref()
-            .filter(|_| download.is_some_and(|download| download.trustable))
-            .and_then(installers::built_in_tool);
-        let (severity, explanation) = match tool {
-            Some(tool) => (
-                Severity::Low,
-                format!("Runs the official {tool} installer."),
-            ),
-            None => (self.severity, self.explanation.clone()),
+            .filter(|_| is_trustable)
+            .and_then(|address| trusted.explanation(address));
+        let severity = match trusted {
+            Some(_) => Severity::Low,
+            None => self.severity,
         };
         SkillFinding {
             fingerprint: self.fingerprint.clone(),
             severity,
             title: self.title.clone(),
-            explanation,
+            can_trust_address: is_trustable && address.is_some() && trusted.is_none(),
+            explanation: trusted.unwrap_or_else(|| self.explanation.clone()),
             path: self.path.clone(),
             line: self.line,
             excerpt: self.excerpt.clone(),
             address,
+            accepted: accepted.is_some_and(|accepted| accepted.contains(&self.fingerprint)),
         }
     }
 

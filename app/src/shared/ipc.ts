@@ -69,6 +69,8 @@ export interface AutoUpdateResult {
   registryLabel: string
   updated: { folderName: string; name: string; targets: InstallTargetId[] }[]
   failed: { folderName: string; name: string; reason: string }[]
+  /** Flagged Skills whose update wasn't installed. */
+  held: { folderName: string; name: string }[]
 }
 
 /** What already occupies a target with an Installation Collision. */
@@ -101,6 +103,26 @@ export interface SkillFinding {
   excerpt: string
   /** What a download-and-run command downloads, when it could be told. */
   address?: string
+  /** Whether trusting the address would clear this finding. */
+  canTrustAddress: boolean
+  /** Whether the user accepted this finding in this Skill. */
+  accepted: boolean
+}
+
+export interface AcceptFindingsRequest {
+  registryId: string
+  folderName: string
+  /** The findings the user was shown. Any other finding still holds the Skill back. */
+  fingerprints: string[]
+  /** Addresses of those findings to trust in every Skill instead. */
+  trustAddresses: string[]
+}
+
+/** An address whose plain download-and-run command doesn't flag a Skill. */
+export interface TrustedInstaller {
+  address: string
+  /** The tool it installs, for a built-in one, which can't be removed. */
+  tool?: string
 }
 
 /** The Skill Scan of a Skill's latest version. */
@@ -328,6 +350,19 @@ export class InstallationCollisionError extends Error {
   }
 }
 
+/** A Flagged Skill was refused, because it has findings the user hasn't accepted. */
+export class FlaggedSkillError extends Error {
+  readonly code = 'flagged-skill' as const
+  constructor(
+    message: string,
+    readonly registryId: string,
+    readonly folderName: string
+  ) {
+    super(message)
+    this.name = 'FlaggedSkillError'
+  }
+}
+
 export interface SkillFileEntry {
   /** POSIX-relative path from the skill directory root. */
   path: string
@@ -395,6 +430,8 @@ export interface AppApi {
   install(req: InstallRequest): Promise<InstallResult>
   reconcile(req?: { registryId?: string; folderName?: string }): Promise<ReconcileReport>
   repair(req: InstallRequest): Promise<InstallResult>
+  /** Accept findings and trust addresses, both or neither. Installs nothing. */
+  acceptFindings(req: AcceptFindingsRequest): Promise<void>
   uninstall(req: UninstallRequest): Promise<UninstallResult>
   getCatalogue(): Promise<CatalogueSnapshot>
   /** Refresh every enabled Registry; partial success is reported per Registry. */
@@ -481,6 +518,11 @@ export interface SecuritySettingsApi {
   getScanSkills(): Promise<boolean>
   /** Turning it on scans every enabled Registry in the background, without a sync. */
   setScanSkills(enabled: boolean): Promise<void>
+  /** The built-in Trusted Installers, then the ones the user added. */
+  listTrustedInstallers(): Promise<TrustedInstaller[]>
+  /** Rejects with the reason when the address can't be trusted. */
+  addTrustedInstaller(address: string): Promise<void>
+  removeTrustedInstaller(address: string): Promise<void>
 }
 
 export type Unsubscribe = () => void
@@ -504,11 +546,13 @@ export interface RendererApi
  * Tauri command contract. Each IpcRequest key maps to the snake_case Rust command of the
  * same name (getCatalogue -> get_catalogue) invoked from api.ts. A single object argument is
  * sent as `{ request }`; scalar arguments are sent by name: `{ id }` for removeRegistry and
- * syncRegistry, `{ enabled }` for setAutoDownloadAppUpdates and setScanSkills, `{ theme }` for
- * setTheme and `{ fontSize }` for setFontSize. Commands without arguments take none. `reconcile` sends
+ * syncRegistry, `{ enabled }` for setAutoDownloadAppUpdates and setScanSkills, `{ address }` for
+ * addTrustedInstaller and removeTrustedInstaller, `{ theme }` for setTheme and `{ fontSize }` for
+ * setFontSize. Commands without arguments take none. `reconcile` sends
  * `{ request }` with a null request when omitted. Events use the IpcEvent values as event names.
  * Failures reject with `{ kind, message, ...camelCase fields }`; kind
- * `installation-collision` carries occupant, folderName and target.
+ * `installation-collision` carries occupant, folderName and target, and `flagged-skill` carries
+ * registryId and folderName.
  */
 export const IpcRequest = {
   chooseRegistryFolder: 'registry:chooseFolder',
@@ -522,6 +566,9 @@ export const IpcRequest = {
   setSyncConcurrency: 'settings:setSyncConcurrency',
   getScanSkills: 'settings:getScanSkills',
   setScanSkills: 'settings:setScanSkills',
+  listTrustedInstallers: 'settings:listTrustedInstallers',
+  addTrustedInstaller: 'settings:addTrustedInstaller',
+  removeTrustedInstaller: 'settings:removeTrustedInstaller',
   getAppearance: 'appearance:get',
   setTheme: 'appearance:setTheme',
   setFontSize: 'appearance:setFontSize',
@@ -529,6 +576,7 @@ export const IpcRequest = {
   install: 'api:install',
   reconcile: 'api:reconcile',
   repair: 'api:repair',
+  acceptFindings: 'api:acceptFindings',
   uninstall: 'api:uninstall',
   getCatalogue: 'api:getCatalogue',
   refresh: 'api:refresh',

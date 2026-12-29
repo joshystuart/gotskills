@@ -1,6 +1,8 @@
 import {
+  FlaggedSkillError,
   MAX_REGISTRY_NAME_LENGTH,
   skillId,
+  type AcceptFindingsRequest,
   type AddRegistryRequest,
   type AppUpdateState,
   type AutoUpdateResult,
@@ -15,10 +17,12 @@ import {
   type RegistrySource,
   type RegistrySyncStatus,
   type RendererApi,
+  type SkillFinding,
   type SkillScan,
   type SkillSummary,
   type SyncFailureReason,
   type SyncStatus,
+  type TrustedInstaller,
   type UninstallRequest,
   type UninstallResult,
   type Unsubscribe,
@@ -26,6 +30,7 @@ import {
 } from '../../../shared/ipc'
 import { canonicalizeRegistryUrl } from '../../../shared/registryUrl'
 import { shortSha } from '../../../shared/shortSha'
+import { findingsToAccept } from '../findings'
 import { compareFakeInstalls } from './compareFakeInstalls'
 import type { FakeRemote, FakeRemoteVersion, FakeSkill, Seed } from './seeds'
 
@@ -48,6 +53,28 @@ export interface FakeBackendOptions {
 const DEFAULT_LATENCY_MS = 120
 const DEFAULT_SYNC_MS = 900
 const FAKE_CLI_VERSION = '1.5.15'
+
+/** A few of the backend's built-in Trusted Installers. */
+const BUILT_IN_INSTALLERS: Required<TrustedInstaller>[] = [
+  { tool: 'Claude Code', address: 'https://claude.ai/install.sh' },
+  { tool: 'uv', address: 'https://astral.sh/uv/install.sh' },
+  { tool: 'Rust', address: 'https://sh.rustup.rs' },
+]
+
+/** The form in which a typed address is trusted; throws the backend's reason when it can't be. */
+function trustedForm(typed: string): string {
+  const url = URL.parse(typed.trim())
+  if (url?.protocol !== 'https:') throw new Error('Enter a full address that starts with https://.')
+  const site = typed.split('//')[1].split(/[/?#]/)[0]
+  if (typed.includes('*')) throw new Error('Enter one exact address, without a wildcard.')
+  if (site.includes('@')) throw new Error('Leave out the user name and the “@”.')
+  if (site.includes(':')) throw new Error('Leave out the port.')
+  if (/[?#]/.test(typed)) throw new Error('Leave out everything from the “?” or “#” on.')
+  const address = typed.trim().endsWith('/') ? url.href : url.href.replace(/\/$/, '')
+  const builtIn = BUILT_IN_INSTALLERS.find((installer) => installer.address === address)
+  if (builtIn) throw new Error(`The official ${builtIn.tool} installer is already trusted.`)
+  return address
+}
 
 interface Marker {
   status: 'never' | 'synced' | 'failed'
@@ -173,6 +200,9 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   let syncConcurrency = 4
   let scanSkills = true
   const scannedVersions = new Set<string>()
+  /** Accepted fingerprints by Skill id. */
+  const accepted = new Map<string, Set<string>>()
+  const trusted = new Set<string>()
   let generatedIds = 0
   const syncsByRemote = new Map<FakeRemote, number>()
 
@@ -310,7 +340,56 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   function scanOf(registry: FakeRegistry, skill: FakeSkill): SkillScan {
     if (!scanSkills) return { state: 'off' }
     if (!scannedVersions.has(versionKey(registry, skill))) return { state: 'pending' }
-    return { state: 'done', findings: skill.findings ?? [], unscannedFiles: [] }
+    return { state: 'done', findings: shownFindings(registry, skill), unscannedFiles: [] }
+  }
+
+  /** What a scan finds, with what the user accepted and trusts applied. */
+  function shownFindings(registry: FakeRegistry, skill: FakeSkill): SkillFinding[] {
+    const inSkill = accepted.get(skillId(registry.id, skill.folderName))
+    return (skill.findings ?? []).map((finding) =>
+      finding.canTrustAddress && finding.address && trusted.has(finding.address)
+        ? {
+            ...finding,
+            severity: 'low',
+            explanation: 'Runs an installer you trust.',
+            canTrustAddress: false,
+          }
+        : { ...finding, accepted: inSkill?.has(finding.fingerprint) ?? false }
+    )
+  }
+
+  /** Scans the Skill if that is still to do, as the backend does before an install. */
+  function isFlagged(registry: FakeRegistry, skill: FakeSkill): boolean {
+    if (!scanSkills) return false
+    scannedVersions.add(versionKey(registry, skill))
+    return findingsToAccept(scanOf(registry, skill)).length > 0
+  }
+
+  async function acceptFindings(req: AcceptFindingsRequest): Promise<void> {
+    await wait(latencyMs)
+    const registry = liveRegistry(req.registryId)
+    const skill = findSkill(req.registryId, req.folderName)
+    if (!skill) throw new Error('This skill has no findings to accept. Refresh and try again.')
+    const named = shownFindings(registry, skill).filter((finding) =>
+      req.fingerprints.includes(finding.fingerprint)
+    )
+    const trusts = ({ canTrustAddress, address }: SkillFinding): boolean =>
+      canTrustAddress && address !== undefined && req.trustAddresses.includes(address)
+    for (const address of req.trustAddresses) {
+      if (!named.some((finding) => trusts(finding) && finding.address === address)) {
+        throw new Error(
+          `Trusting ${address} wouldn’t clear any of these findings, so nothing was saved.`
+        )
+      }
+    }
+    req.trustAddresses.forEach((address) => trusted.add(address))
+    const id = skillId(req.registryId, req.folderName)
+    const inSkill = accepted.get(id) ?? new Set()
+    named
+      .filter((finding) => !trusts(finding))
+      .forEach((finding) => inSkill.add(finding.fingerprint))
+    accepted.set(id, inSkill)
+    catalogueUpdated()
   }
 
   async function scanEnabledRegistries(): Promise<void> {
@@ -366,12 +445,17 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
       registryLabel: label(registry),
       updated: [],
       failed: [],
+      held: [],
     }
     for (const skill of registry.snapshot) {
       const stale = installsOf(registry.id, skill.folderName).filter(
         (install) => install.provenanceSha !== skill.provenanceSha
       )
       if (stale.length === 0) continue
+      if (isFlagged(registry, skill)) {
+        result.held.push({ folderName: skill.folderName, name: skill.name })
+        continue
+      }
       for (const install of stale) {
         install.provenanceSha = skill.provenanceSha
         install.files = skill.files
@@ -382,7 +466,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
         targets: stale.map((install) => install.target),
       })
     }
-    if (result.updated.length === 0) return
+    if (result.updated.length === 0 && result.held.length === 0) return
     for (const cb of autoUpdateListeners) cb(result)
     catalogueUpdated()
   }
@@ -418,6 +502,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   function forgetIfExhausted(registry: FakeRegistry): void {
     if (!registry.removed || installsOf(registry.id).length > 0) return
     registries.splice(registries.indexOf(registry), 1)
+    for (const skill of registry.snapshot) accepted.delete(skillId(registry.id, skill.folderName))
   }
 
   function newRegistry(canonical: Canonical, id: string, branch: string): FakeRegistry {
@@ -561,6 +646,14 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     const registry = registries.find((r) => r.id === req.registryId)
     const skill = registry?.snapshot.find((s) => s.folderName === req.folderName)
     if (!registry || !skill) throw new Error(`Skill ${req.registryId}/${req.folderName} not found`)
+    if (isFlagged(registry, skill)) {
+      catalogueUpdated()
+      throw new FlaggedSkillError(
+        `"${req.folderName}" is held back until you review its security findings.`,
+        req.registryId,
+        req.folderName
+      )
+    }
     const installedAt = now()
     for (const target of req.targets) {
       const existing = installs.find(
@@ -661,6 +754,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
       await wait(latencyMs)
       return reconcileReport(req)
     },
+    acceptFindings,
     uninstall,
     getCatalogue: async () => {
       await wait(latencyMs)
@@ -771,6 +865,21 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
       scanSkills = enabled
       catalogueUpdated()
       if (enabled) void scanEnabledRegistries()
+    },
+    listTrustedInstallers: async () => [
+      ...BUILT_IN_INSTALLERS,
+      ...[...trusted].sort().map((address) => ({ address })),
+    ],
+    addTrustedInstaller: async (typed) => {
+      trusted.add(trustedForm(typed))
+      catalogueUpdated()
+    },
+    removeTrustedInstaller: async (address) => {
+      if (BUILT_IN_INSTALLERS.some((installer) => installer.address === address)) {
+        throw new Error('A built-in installer can’t be removed.')
+      }
+      trusted.delete(address)
+      catalogueUpdated()
     },
     onAppUpdateState: (cb) => listen(appUpdateListeners, cb),
     onSyncStatus: (cb) => listen(statusListeners, cb),

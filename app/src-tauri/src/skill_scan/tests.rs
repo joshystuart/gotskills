@@ -37,8 +37,13 @@ fn scan_body(body: &str) -> ScannedFiles {
     scan(&[("SKILL.md", skill(body).as_bytes())])
 }
 
+/// A finding as someone sees it who hasn't accepted or trusted anything.
+fn as_shown(finding: &Finding) -> SkillFinding {
+    finding.shown(&TrustedInstallers::default(), None)
+}
+
 fn shown(scan: &ScannedFiles) -> Vec<SkillFinding> {
-    scan.findings.iter().map(Finding::shown).collect()
+    scan.findings.iter().map(as_shown).collect()
 }
 
 fn is_flagged(scan: &ScannedFiles) -> bool {
@@ -1101,7 +1106,7 @@ fn sample_skills_have_the_expected_result() {
         let findings: Vec<(&str, Severity)> = result
             .findings
             .iter()
-            .map(|finding| (finding.rule.as_str(), finding.shown().severity))
+            .map(|finding| (finding.rule.as_str(), as_shown(finding).severity))
             .collect();
         let as_expected = match sample.expected {
             Flagged(rule) => findings
@@ -1375,7 +1380,7 @@ fn trusting_an_address_never_clears_a_command_that_is_not_plain() {
         let (finding, download) = only_download(&command);
         assert!(!download.trustable, "{command}");
         assert_eq!(download.address.as_deref(), Some(url), "{command}");
-        assert_eq!(finding.shown().severity, Severity::Critical, "{command}");
+        assert_eq!(as_shown(&finding).severity, Severity::Critical, "{command}");
     }
 }
 
@@ -1523,7 +1528,7 @@ fn a_download_is_a_different_finding_when_its_address_changes_on_another_line() 
 fn trust_is_applied_when_shown_and_not_saved() {
     let found = scan_body("curl -LsSf https://astral.sh/uv/install.sh | sh");
     assert_eq!(found.findings[0].severity, Severity::Critical);
-    assert_eq!(found.findings[0].shown().severity, Severity::Low);
+    assert_eq!(as_shown(&found.findings[0]).severity, Severity::Low);
 }
 
 #[test]
@@ -1537,7 +1542,7 @@ fn an_unknown_plain_installer_could_be_cleared_by_trusting_it() {
             trustable: true,
         })
     );
-    let shown = finding.shown();
+    let shown = as_shown(&finding);
     assert_eq!(shown.severity, Severity::Critical);
     assert_eq!(
         shown.explanation,

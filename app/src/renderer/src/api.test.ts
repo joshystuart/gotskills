@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { InstallationCollisionError } from '../../shared/ipc'
+import { FlaggedSkillError, InstallationCollisionError } from '../../shared/ipc'
 
 const invoke = vi.fn()
 const listen = vi.fn()
@@ -39,6 +39,21 @@ describe('getApi', () => {
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(InstallationCollisionError)
     expect(error).toMatchObject({ occupant: 'managed', folderName: 'f', target: 't' })
+  })
+
+  it('rebuilds the refusal of a flagged skill', async () => {
+    invoke.mockRejectedValue({
+      kind: 'flagged-skill',
+      message: 'held back',
+      registryId: 'r',
+      folderName: 'f',
+    })
+    const request = { registryId: 'r', folderName: 'f', targets: [], mirrorRevision: 'x' }
+    const error = await getApi()
+      .install(request)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(FlaggedSkillError)
+    expect(error).toMatchObject({ message: 'held back', registryId: 'r', folderName: 'f' })
   })
 
   it('wraps other failures in Error', async () => {

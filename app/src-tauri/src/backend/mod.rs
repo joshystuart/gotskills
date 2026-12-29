@@ -53,8 +53,10 @@ use crate::registries::{
 };
 use crate::registry_url::canonicalize_registry_url;
 use crate::skill_scan::{
+    decisions,
+    installers::{built_in_tool, trusted_form, BUILT_IN},
     scan_skill,
-    store::{save_scan, skills_to_scan, Outcome, SkillToScan},
+    store::{read_scan, save_scan, skills_to_scan, Outcome, SkillToScan},
     ScannedFiles,
 };
 use crate::telemetry::TelemetryEventType;
@@ -63,12 +65,13 @@ use crate::telemetry::{
     EmitInput, InstallLifecycleCompletion, InstallLifecycleRequest, TelemetryAction, TelemetryLog,
 };
 use crate::types::{
-    skill_id, AddRegistryRequest, Appearance, AppearancePatch, AutoUpdateFailure, AutoUpdateResult,
-    AutoUpdatedSkill, CatalogueSnapshot, CompareInstallsRequest, FontSize, InstallComparison,
-    InstallRequest, InstallResult, InstallTargetStatus, ReconcileReport, ReconcileState,
-    RegistryRecord, RegistrySource, RegistrySyncStatus, SkillFileContent, SkillFileList,
-    SkillFileReadRequest, SkillFileRequest, SyncAllResult, SyncFailureReason, SyncPhase,
-    SyncStatus, TargetDetection, TargetOutcome, Theme, UninstallRequest, UninstallResult,
+    skill_id, AcceptFindingsRequest, AddRegistryRequest, Appearance, AppearancePatch,
+    AutoUpdateFailure, AutoUpdateResult, AutoUpdatedSkill, CatalogueSnapshot,
+    CompareInstallsRequest, FontSize, HeldSkill, InstallComparison, InstallRequest, InstallResult,
+    InstallTargetStatus, ReconcileReport, ReconcileState, RegistryRecord, RegistrySource,
+    RegistrySyncStatus, SkillFileContent, SkillFileList, SkillFileReadRequest, SkillFileRequest,
+    SkillFinding, SkillScan, SyncAllResult, SyncFailureReason, SyncPhase, SyncStatus,
+    TargetDetection, TargetOutcome, Theme, TrustedInstaller, UninstallRequest, UninstallResult,
     UninstallTargetResult, UpdateRegistryRequest, MAX_REGISTRY_NAME_LENGTH,
 };
 
@@ -433,7 +436,7 @@ impl Backend {
         if listed.and_then(|marker| marker.last_sync_revision).as_ref() != Some(&revision) {
             return Ok(());
         }
-        let skills = skills_to_scan(&self.db(), &registry.id)?;
+        let skills = skills_to_scan(&self.db(), &registry.id, None)?;
         for skill in skills {
             if !self.get_scan_skills() {
                 break;
@@ -470,6 +473,47 @@ impl Backend {
             Err(refused) => Outcome::Refused(refused.to_string()),
         };
         save_scan(&self.db(), &registry.id, skill, linked_revision, &outcome)
+    }
+
+    /// Refuse a skill with a finding that holds it back, unless scanning is off.
+    /// The caller holds the registry's mirror lock until the skill is copied, so
+    /// that what was scanned is what gets installed. A skill with no current and
+    /// complete result is scanned here first.
+    fn refuse_if_flagged(
+        &self,
+        registry: &StoredRegistry,
+        folder_name: &str,
+        revision: &str,
+    ) -> AppResult<()> {
+        if !self.get_scan_skills() {
+            return Ok(());
+        }
+        let listed = get_marker(&self.db(), &registry.id)?;
+        if listed
+            .and_then(|marker| marker.last_sync_revision)
+            .as_deref()
+            != Some(revision)
+        {
+            return Err(AppError::failed(REVISION_REFUSED_MESSAGE));
+        }
+        let unscanned = skills_to_scan(&self.db(), &registry.id, Some(folder_name))?;
+        for skill in &unscanned {
+            self.scan_listed_skill(registry, revision, skill)?;
+            self.events.catalogue_updated();
+        }
+        let skill = (registry.id.clone(), folder_name.to_string());
+        let scan = read_scan(&self.db(), &skill)?;
+        match scan {
+            Some(SkillScan::Done { findings, .. })
+                if findings.iter().any(SkillFinding::holds_back) =>
+            {
+                Err(AppError::flagged_skill(&registry.id, folder_name))
+            }
+            Some(_) => Ok(()),
+            None => Err(AppError::not_found(format!(
+                "Skill \"{folder_name}\" is not in the catalogue"
+            ))),
+        }
     }
 
     /// Scan the current snapshot of every enabled registry, without a sync.
@@ -624,6 +668,7 @@ impl Backend {
             registry_label: self.registry_label(&registry),
             updated: Vec::new(),
             failed: Vec::new(),
+            held: Vec::new(),
         };
         for (folder_name, targets) in pending {
             if self.auto_update_enabled(registry_id)?.is_none() {
@@ -677,6 +722,9 @@ impl Backend {
                         });
                     }
                 }
+                Err(AppError::FlaggedSkill { .. }) => {
+                    result.held.push(HeldSkill { folder_name, name });
+                }
                 Err(error) => result.failed.push(AutoUpdateFailure {
                     folder_name,
                     name,
@@ -684,7 +732,7 @@ impl Backend {
                 }),
             }
         }
-        if !result.updated.is_empty() || !result.failed.is_empty() {
+        if !(result.updated.is_empty() && result.failed.is_empty() && result.held.is_empty()) {
             self.events.auto_update_result(&result);
             self.events.catalogue_updated();
         }
@@ -883,7 +931,7 @@ impl Backend {
         only_update_available: bool,
     ) -> AppResult<Option<InstallResult>> {
         let id = &request.registry_id;
-        let source = {
+        let registry = {
             let conn = self.db();
             let registry = get_registry(&conn, id)?
                 .ok_or_else(|| AppError::failed(format!("Registry \"{id}\" is not configured")))?;
@@ -904,7 +952,7 @@ impl Backend {
                     "This registry snapshot is stale after a failed sync. Acknowledge staleness to proceed.",
                 ));
             }
-            registry.source
+            registry
         };
         let mirror_path = self.paths.mirror(id);
         let current_revision = self.snapshot_revision(id)?;
@@ -924,6 +972,7 @@ impl Backend {
                 return Ok(None);
             }
         }
+        self.refuse_if_flagged(&registry, &request.folder_name, &current_revision)?;
         let dimensions = read_skill_telemetry_dimensions(
             &self.db(),
             &request.registry_id,
@@ -942,7 +991,7 @@ impl Backend {
                 &InstallDeps {
                     conn: &conn,
                     registry_id: &request.registry_id,
-                    source,
+                    source: registry.source,
                     mirror_path: &mirror_path,
                     environment: &self.environment,
                     current_revision: &current_revision,
@@ -1348,6 +1397,49 @@ impl Backend {
             };
             std::thread::spawn(move || backend.scan_enabled_registries());
         }
+        Ok(())
+    }
+
+    /// Accept findings of a skill, and trust addresses in them, without
+    /// installing anything. Waits for a running sync or install of the registry,
+    /// so that the findings are the ones of its current snapshot.
+    pub fn accept_findings(&self, request: &AcceptFindingsRequest) -> AppResult<()> {
+        self.mirror_mutex(&request.registry_id)
+            .run_exclusive(|| decisions::accept(&self.db(), request))?;
+        self.events.catalogue_updated();
+        Ok(())
+    }
+
+    /// The built-in Trusted Installers, then the ones the user added.
+    pub fn list_trusted_installers(&self) -> AppResult<Vec<TrustedInstaller>> {
+        let added = decisions::read_trusted(&self.db())?.added;
+        let built_in = BUILT_IN.iter().map(|(tool, address)| TrustedInstaller {
+            address: address.to_string(),
+            tool: Some(tool.to_string()),
+        });
+        let added = added.into_iter().map(|address| TrustedInstaller {
+            address,
+            tool: None,
+        });
+        Ok(built_in.chain(added).collect())
+    }
+
+    /// Trust an address in every skill, or say why it can't be.
+    pub fn add_trusted_installer(&self, address: &str) -> AppResult<()> {
+        let address = trusted_form(address).map_err(AppError::invalid)?;
+        decisions::trust(&self.db(), &address)?;
+        self.events.catalogue_updated();
+        Ok(())
+    }
+
+    /// Stop trusting an address the user added. Skills that use it are flagged
+    /// again.
+    pub fn remove_trusted_installer(&self, address: &str) -> AppResult<()> {
+        if built_in_tool(address).is_some() {
+            return Err(AppError::invalid("A built-in installer can’t be removed."));
+        }
+        decisions::stop_trusting(&self.db(), address)?;
+        self.events.catalogue_updated();
         Ok(())
     }
 

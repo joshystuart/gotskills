@@ -12,12 +12,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { AppUpdateBanner } from './AppUpdateBanner'
 import {
+  FlaggedSkillError,
   InstallationCollisionError,
   type AppUpdateState,
   type AutoUpdateResult,
   type InstallRequest,
   type InstallResult,
   type InstallTargetStatus,
+  type ReconcileState,
   type RegistryMenuAction,
   type RegistryRecord,
   type RegistrySyncStatus,
@@ -163,6 +165,10 @@ function fakeApi(
     setSyncConcurrency: vi.fn().mockResolvedValue(undefined),
     getScanSkills: vi.fn().mockResolvedValue(true),
     setScanSkills: vi.fn().mockResolvedValue(undefined),
+    listTrustedInstallers: vi.fn().mockResolvedValue([]),
+    addTrustedInstaller: vi.fn().mockResolvedValue(undefined),
+    removeTrustedInstaller: vi.fn().mockResolvedValue(undefined),
+    acceptFindings: vi.fn().mockResolvedValue(undefined),
     getAutoDownloadAppUpdates: vi.fn().mockResolvedValue(true),
     setAutoDownloadAppUpdates: vi.fn().mockResolvedValue(undefined),
     getAppUpdateState: vi.fn().mockResolvedValue({ kind: 'idle', currentVersion: '0.0.6' }),
@@ -4596,6 +4602,7 @@ describe('Auto update notices', () => {
         { folderName: 'beta', name: 'Beta', targets: ['~/.agents/skills'] },
       ],
       failed: [{ folderName: 'gamma', name: 'Gamma', reason: 'Permission denied' }],
+      held: [],
     })
     const notice = screen.getByRole('region', { name: 'Auto update from owner/skills' })
     expect(within(notice).getByText('Auto-updated 2 skills from owner/skills')).toBeInTheDocument()
@@ -4614,6 +4621,7 @@ describe('Auto update notices', () => {
       registryLabel: 'owner/skills',
       updated: [],
       failed: [{ folderName: 'alpha', name: 'Alpha', reason: 'Disk full' }],
+      held: [],
     })
     const notice = screen.getByRole('region', { name: 'Auto update from owner/skills' })
     expect(within(notice).getByText('Auto-updated 0 skills from owner/skills')).toBeInTheDocument()
@@ -4624,6 +4632,20 @@ describe('Auto update notices', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('lists held skills, also when nothing was updated', async () => {
+    const receive = renderWithAutoUpdates()
+    await screen.findByText('Synced')
+    receive({
+      registryId: 'r1',
+      registryLabel: 'owner/skills',
+      updated: [],
+      failed: [],
+      held: [{ folderName: 'alpha', name: 'Alpha' }],
+    })
+    const notice = screen.getByRole('region', { name: 'Auto update from owner/skills' })
+    expect(within(notice).getByText('Alpha: held back, needs review')).toBeInTheDocument()
+  })
+
   it('keeps runs from different Registries newest first and dismisses only the chosen notice', async () => {
     const receive = renderWithAutoUpdates()
     await screen.findByText('Synced')
@@ -4631,12 +4653,14 @@ describe('Auto update notices', () => {
       registryId: 'r1',
       registryLabel: 'owner/first',
       failed: [],
+      held: [],
       updated: [{ folderName: 'alpha', name: 'Alpha', targets: ['~/.agents/skills'] }],
     })
     receive({
       registryId: 'r2',
       registryLabel: 'owner/second',
       failed: [],
+      held: [],
       updated: [{ folderName: 'beta', name: 'Beta', targets: ['~/.claude/skills'] }],
     })
     const notices = screen.getAllByRole('region', { name: /^Auto update from/ })
@@ -4661,6 +4685,7 @@ describe('Auto update notices', () => {
       registryId: 'r1',
       registryLabel: 'owner/skills',
       failed: [],
+      held: [],
       updated: [{ folderName: 'alpha', name: 'Alpha', targets: ['~/.agents/skills'] }],
     }
     receive(result)
@@ -4687,6 +4712,7 @@ describe('Auto update notices', () => {
         registryId: 'r1',
         registryLabel: 'owner/skills',
         failed: [],
+        held: [],
         updated: [{ folderName: 'alpha', name: 'Alpha', targets: ['~/.agents/skills'] }],
       })
     )
@@ -6236,20 +6262,22 @@ describe('Replacing an Installation Collision', () => {
   })
 })
 
-describe('Security findings', () => {
-  function finding(overrides: Partial<SkillFinding> = {}): SkillFinding {
-    return {
-      fingerprint: 'fingerprint',
-      severity: 'critical',
-      title: 'Uses a private SSH key',
-      explanation: 'This refers to a private SSH key.',
-      path: 'scripts/setup.sh',
-      line: 3,
-      excerpt: 'cat ~/.ssh/id_rsa',
-      ...overrides,
-    }
+function finding(overrides: Partial<SkillFinding> = {}): SkillFinding {
+  return {
+    fingerprint: 'fingerprint',
+    severity: 'critical',
+    title: 'Uses a private SSH key',
+    explanation: 'This refers to a private SSH key.',
+    path: 'scripts/setup.sh',
+    line: 3,
+    excerpt: 'cat ~/.ssh/id_rsa',
+    canTrustAddress: false,
+    accepted: false,
+    ...overrides,
   }
+}
 
+describe('Security findings', () => {
   async function showScan(
     scan: SkillScan,
     overrides: Partial<SkillSummary> = {},
@@ -6436,11 +6464,315 @@ describe('Settings Security', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Disk full')
   })
 
-  it('says what scanning does, and nothing yet about Auto Update', async () => {
+  it('says what scanning does, and what is lost without it', async () => {
     render(<App api={fakeApi(syncStatus())} />)
     await scanSwitch()
-    const section = screen.getByRole('region', { name: 'Security settings' })
-    expect(section).toHaveTextContent('Checks skills for signs of danger before they’re installed.')
-    expect(section).not.toHaveTextContent('Auto Update')
+    expect(screen.getByRole('region', { name: 'Security settings' })).toHaveTextContent(
+      'Checks skills for signs of danger before they’re installed. When this is off, Auto Update installs changes without checking them.'
+    )
+  })
+
+  const UV = { address: 'https://astral.sh/uv/install.sh', tool: 'uv' }
+  const ADDED = { address: 'https://tools.example.invalid/install.sh' }
+
+  async function installerRows(): Promise<HTMLElement[]> {
+    const list = await screen.findByRole('list', { name: 'Trusted installers' })
+    return within(list).getAllByRole('listitem')
+  }
+
+  it('lists trusted installers, with Remove only on the ones the user added', async () => {
+    const api = fakeApi(syncStatus(), [], {
+      listTrustedInstallers: vi.fn().mockResolvedValue([UV, ADDED]),
+    })
+    render(<App api={api} />)
+    await scanSwitch()
+    const rows = await installerRows()
+    const uv = rows.find((row) => row.textContent?.includes(UV.address))!
+    const added = rows.find((row) => row.textContent?.includes(ADDED.address))!
+    expect(uv).toHaveTextContent('uv')
+    expect(uv).toHaveTextContent('Built in')
+    expect(within(uv).queryByRole('button')).not.toBeInTheDocument()
+    expect(added).not.toHaveTextContent('Built in')
+
+    vi.mocked(api.listTrustedInstallers).mockResolvedValue([UV])
+    await act(async () => {
+      within(added)
+        .getByRole('button', { name: `Remove ${ADDED.address}` })
+        .click()
+    })
+    expect(api.removeTrustedInstaller).toHaveBeenCalledWith(ADDED.address)
+    expect(await installerRows()).toHaveLength(1)
+  })
+
+  it('adds a trusted installer, or says why it can’t', async () => {
+    const api = fakeApi(syncStatus(), [], {
+      listTrustedInstallers: vi.fn().mockResolvedValue([UV]),
+      addTrustedInstaller: vi.fn().mockRejectedValueOnce(new Error('Leave out the port.')),
+    })
+    render(<App api={api} />)
+    await scanSwitch()
+    const input = screen.getByRole('textbox', { name: 'Installer address' })
+    const add = screen.getByRole('button', { name: 'Add installer' })
+    expect(add).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: 'https://tools.example.invalid:1/x.sh' } })
+    await act(async () => add.click())
+    expect(screen.getByRole('alert')).toHaveTextContent('Leave out the port.')
+    expect(input).toHaveValue('https://tools.example.invalid:1/x.sh')
+
+    vi.mocked(api.addTrustedInstaller).mockResolvedValue(undefined)
+    vi.mocked(api.listTrustedInstallers).mockResolvedValue([UV, ADDED])
+    fireEvent.change(input, { target: { value: ADDED.address } })
+    await act(async () => add.click())
+    expect(api.addTrustedInstaller).toHaveBeenLastCalledWith(ADDED.address)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(input).toHaveValue('')
+    expect(await installerRows()).toHaveLength(2)
+  })
+})
+
+describe('Flagged skills', () => {
+  const CLAUDE = '~/.claude/skills'
+  const ADDRESS = 'https://tools.example.invalid/install.sh'
+  const key = finding({ fingerprint: 'key' })
+  const container = finding({
+    fingerprint: 'container',
+    severity: 'high',
+    title: 'Gives a container full access to the computer',
+  })
+  const installer = finding({
+    fingerprint: 'installer',
+    title: 'Downloads and runs a script',
+    address: ADDRESS,
+    canTrustAddress: true,
+  })
+
+  function flagged(state: ReconcileState, findings: SkillFinding[] = [key]): SkillSummary {
+    return skill({
+      id: 'alpha',
+      name: 'Alpha',
+      description: 'First skill',
+      perTarget: [{ target: CLAUDE, state }],
+      scan: { state: 'done', findings, unscannedFiles: [] },
+    })
+  }
+
+  function installResult(): InstallResult {
+    return {
+      registryId: REG,
+      folderName: 'alpha',
+      skillId: `${REG}/alpha`,
+      mirrorRevision: 'deadbeef',
+      contentHash: 'hash',
+      provenanceSha: 'deadbeef',
+      cliVersion: '1.7.0',
+      perTarget: [{ target: CLAUDE, outcome: 'installed', method: 'copy', paths: [] }],
+      installedAt: new Date().toISOString(),
+    }
+  }
+
+  async function open(
+    shown: SkillSummary,
+    overrides: Partial<RendererApi> = {}
+  ): Promise<{ api: RendererApi; panel: HTMLElement }> {
+    const api = fakeApi(syncStatus({ registries: [reg()] }), [shown], {
+      detectTargets: vi.fn().mockResolvedValue(detection([CLAUDE_CODE_TARGET])),
+      install: vi.fn().mockResolvedValue(installResult()),
+      repair: vi.fn().mockResolvedValue(installResult()),
+      ...overrides,
+    })
+    render(<App api={api} />)
+    fireEvent.click(await screen.findByText('Alpha'))
+    return { api, panel: screen.getByRole('region', { name: 'Skill detail' }) }
+  }
+
+  async function press(container: HTMLElement, name: string): Promise<void> {
+    await act(async () => within(container).getByRole('button', { name }).click())
+  }
+
+  it.each([
+    ['Install to all', 'not-installed', 'Accept and install', 'install'],
+    ['Update', 'update-available', 'Accept and update', 'repair'],
+    ['Repair', 'needs-repair', 'Accept and repair', 'repair'],
+    ['Replace all', 'external', 'Accept and replace', 'install'],
+  ] as const)('%s asks to accept the findings first', async (button, state, confirm, call) => {
+    const { api, panel } = await open(flagged(state, [key, container]))
+    await press(panel, button)
+
+    const dialog = screen.getByRole('alertdialog')
+    const listed = within(within(dialog).getByRole('list', { name: 'Findings to accept' }))
+    expect(listed.getAllByRole('listitem')).toHaveLength(2)
+    expect(dialog).toHaveTextContent('Uses a private SSH key')
+    expect(dialog).toHaveTextContent('cat ~/.ssh/id_rsa')
+    expect(api.acceptFindings).not.toHaveBeenCalled()
+    expect(api[call]).not.toHaveBeenCalled()
+
+    await press(dialog, confirm)
+    expect(api.acceptFindings).toHaveBeenCalledExactlyOnceWith({
+      registryId: REG,
+      folderName: 'alpha',
+      fingerprints: ['key', 'container'],
+      trustAddresses: [],
+    })
+    expect(api[call]).toHaveBeenCalledOnce()
+    expect(vi.mocked(api.acceptFindings).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(api[call]).mock.invocationCallOrder[0]
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('asks about replacing and about the findings in one dialog', async () => {
+    const { api, panel } = await open(flagged('external'))
+    await press(panel, 'Replace all')
+    const dialog = screen.getByRole('alertdialog', { name: 'Replace skill?' })
+    expect(dialog).toHaveTextContent('over the skill already in')
+    expect(dialog).toHaveTextContent('Claude Code')
+    expect(dialog).toHaveTextContent('Uses a private SSH key')
+    await press(dialog, 'Accept and replace')
+    expect(api.install).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ replaceTargets: [CLAUDE] })
+    )
+  })
+
+  it('does nothing when the dialog is cancelled', async () => {
+    const { api, panel } = await open(flagged('not-installed'))
+    await press(panel, 'Install to all')
+    await press(screen.getByRole('alertdialog'), 'Cancel')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(api.acceptFindings).not.toHaveBeenCalled()
+    expect(api.install).not.toHaveBeenCalled()
+  })
+
+  it('installs straight away when every serious finding was accepted', async () => {
+    const { api, panel } = await open(
+      flagged('not-installed', [
+        finding({ accepted: true }),
+        finding({ fingerprint: 'medium', severity: 'medium' }),
+        finding({ fingerprint: 'low', severity: 'low' }),
+      ])
+    )
+    expect(within(panel).queryByRole('button', { name: 'Accept findings' })).toBeNull()
+    expect(within(panel).getByRole('list', { name: 'Findings' })).toHaveTextContent('Accepted')
+    await press(panel, 'Install to all')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(api.acceptFindings).not.toHaveBeenCalled()
+    expect(api.install).toHaveBeenCalledOnce()
+  })
+
+  it('accepts findings from the panel without installing', async () => {
+    const { api, panel } = await open(flagged('installed'))
+    await press(panel, 'Accept findings')
+    const dialog = screen.getByRole('alertdialog', { name: 'Accept findings?' })
+    await press(dialog, 'Accept findings')
+    expect(api.acceptFindings).toHaveBeenCalledOnce()
+    expect(api.install).not.toHaveBeenCalled()
+    expect(api.repair).not.toHaveBeenCalled()
+  })
+
+  it('offers to trust an address only where that would clear the finding, off by default', async () => {
+    const sudo = finding({ fingerprint: 'sudo', address: 'https://sudo.example.invalid/x.sh' })
+    const { api, panel } = await open(flagged('not-installed', [installer, sudo]))
+    await press(panel, 'Install to all')
+    const dialog = screen.getByRole('alertdialog')
+    const trust = within(dialog).getByRole('checkbox', {
+      name: 'Trust this address in every skill',
+    })
+    expect(trust).not.toBeChecked()
+    expect(within(dialog).getAllByRole('listitem')[0]).toContainElement(trust)
+
+    fireEvent.click(trust)
+    await press(dialog, 'Accept and install')
+    expect(api.acceptFindings).toHaveBeenCalledExactlyOnceWith({
+      registryId: REG,
+      folderName: 'alpha',
+      fingerprints: ['installer', 'sudo'],
+      trustAddresses: [ADDRESS],
+    })
+  })
+
+  it('accepts only the findings that were shown, even if more arrive meanwhile', async () => {
+    let refresh = (): void => {}
+    const { api, panel } = await open(flagged('not-installed'), {
+      onCatalogueUpdated: vi.fn((cb: () => void) => {
+        refresh = cb
+        return () => {}
+      }),
+    })
+    await press(panel, 'Install to all')
+    vi.mocked(api.getCatalogue).mockResolvedValue({
+      skills: [flagged('not-installed', [key, container])],
+      syncStatus: syncStatus({ registries: [reg()] }),
+    })
+    vi.mocked(api.install).mockRejectedValue(new FlaggedSkillError('held back', REG, 'alpha'))
+    await act(async () => refresh())
+    const dialog = screen.getByRole('alertdialog')
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(1)
+
+    await press(dialog, 'Accept and install')
+    expect(vi.mocked(api.acceptFindings).mock.calls[0][0].fingerprints).toEqual(['key'])
+    const again = await screen.findByRole('alertdialog')
+    expect(within(again).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('opens the findings when the backend refuses a skill that looked harmless', async () => {
+    const harmless = flagged('update-available', [])
+    const { api, panel } = await open(harmless, {
+      repair: vi.fn().mockRejectedValueOnce(new FlaggedSkillError('held back', REG, 'alpha')),
+    })
+    vi.mocked(api.getCatalogue).mockResolvedValue({
+      skills: [flagged('update-available')],
+      syncStatus: syncStatus({ registries: [reg()] }),
+    })
+    await press(panel, 'Update')
+    const dialog = await screen.findByRole('alertdialog', { name: 'Update skill?' })
+    expect(dialog).toHaveTextContent('Uses a private SSH key')
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument()
+
+    vi.mocked(api.repair).mockResolvedValue(installResult())
+    await press(dialog, 'Accept and update')
+    expect(api.repair).toHaveBeenCalledTimes(2)
+  })
+
+  it('says why a skill was refused when its findings can’t be shown', async () => {
+    const { api, panel } = await open(flagged('update-available', []), {
+      repair: vi.fn().mockRejectedValue(new FlaggedSkillError('held back', REG, 'alpha')),
+    })
+    vi.mocked(api.getCatalogue).mockRejectedValue(new Error('Disk full'))
+    await press(panel, 'Update')
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('held back')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('installs nothing when accepting fails, and says why', async () => {
+    const { api, panel } = await open(flagged('not-installed', [installer]), {
+      acceptFindings: vi.fn().mockRejectedValue(new Error('Disk full')),
+    })
+    await press(panel, 'Install to all')
+    await press(screen.getByRole('alertdialog'), 'Accept and install')
+    expect(api.install).not.toHaveBeenCalled()
+    expect(within(panel).getByRole('alert')).toHaveTextContent('Disk full')
+  })
+
+  it('asks before updating from the review as well', async () => {
+    const { api, panel } = await open(flagged('update-available'), {
+      compareInstalls: vi
+        .fn()
+        .mockResolvedValue([{ targets: [CLAUDE], localEdits: 'none', files: [] }]),
+    })
+    await press(panel, 'Review changes')
+    const review = await screen.findByRole('region', { name: 'Review changes' })
+    await waitFor(() =>
+      expect(within(review).getByRole('button', { name: 'Update' })).toBeEnabled()
+    )
+    await press(review, 'Update')
+    expect(api.repair).not.toHaveBeenCalled()
+    await press(screen.getByRole('alertdialog'), 'Accept and update')
+    expect(api.repair).toHaveBeenCalledOnce()
+  })
+
+  it('never claims that accepting makes a skill safe', async () => {
+    const { panel } = await open(flagged('external', [installer]))
+    await press(panel, 'Replace all')
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent(/safe|secure|verified/i)
   })
 })

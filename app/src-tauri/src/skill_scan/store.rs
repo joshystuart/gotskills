@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use rusqlite::{named_params, Connection};
 
+use super::decisions::Decisions;
 use super::{Finding, ScannedFiles, SCANNER_VERSION};
 use crate::error::AppResult;
 use crate::types::SkillScan;
@@ -20,26 +21,39 @@ const CURRENT_SCAN: &str = "
      AND scan.scanner_version = :scanner_version
      AND (scan.linked_revision IS NULL OR scan.linked_revision = marker.last_sync_revision)";
 
+/// A skill's registry id and folder name.
+pub type SkillKey = (String, String);
+
 /// A skill whose latest version has no complete result.
 pub struct SkillToScan {
     pub folder_name: String,
     pub content_hash: String,
 }
 
-/// The available skills of one registry that need a scan.
-pub fn skills_to_scan(conn: &Connection, registry_id: &str) -> AppResult<Vec<SkillToScan>> {
+/// The available skills of one registry that need a scan, or only the one called
+/// `folder_name` if it does. A result that can't be read doesn't count.
+pub fn skills_to_scan(
+    conn: &Connection,
+    registry_id: &str,
+    folder_name: Option<&str>,
+) -> AppResult<Vec<SkillToScan>> {
     let mut statement = conn.prepare(&format!(
         "SELECT skill.folder_name, skill.head_content_hash
          FROM skill {CURRENT_SCAN}
          WHERE skill.registry_id = :registry_id
            AND skill.soft_deleted = 0
            AND skill.head_content_hash IS NOT NULL
-           AND COALESCE(scan.complete, 0) = 0
+           AND (:folder_name IS NULL OR skill.folder_name = :folder_name)
+           AND NOT COALESCE(scan.complete AND json_valid(scan.findings), 0)
          ORDER BY skill.folder_name"
     ))?;
     let skills = statement
         .query_map(
-            named_params! { ":scanner_version": SCANNER_VERSION, ":registry_id": registry_id },
+            named_params! {
+                ":scanner_version": SCANNER_VERSION,
+                ":registry_id": registry_id,
+                ":folder_name": folder_name,
+            },
             |row| {
                 Ok(SkillToScan {
                     folder_name: row.get(0)?,
@@ -58,7 +72,8 @@ pub enum Outcome {
     Refused(String),
 }
 
-/// Save a skill's result over its last one. `linked_revision` is the registry
+/// Save a skill's result over its last one. A refusal counts as incomplete, so
+/// that it is checked again before each install. `linked_revision` is the registry
 /// revision that was scanned, for a skill with links.
 pub fn save_scan(
     conn: &Connection,
@@ -69,7 +84,7 @@ pub fn save_scan(
 ) -> AppResult<()> {
     let (complete, findings, unscanned, refusal) = match outcome {
         Outcome::Scanned(scan) => (scan.complete, &scan.findings[..], &scan.unscanned[..], None),
-        Outcome::Refused(reason) => (true, &[][..], &[][..], Some(reason)),
+        Outcome::Refused(reason) => (false, &[][..], &[][..], Some(reason)),
     };
     conn.execute(
         "INSERT OR REPLACE INTO skill_scan (
@@ -94,17 +109,36 @@ pub fn save_scan(
     Ok(())
 }
 
-/// Every current result as the user sees it, by registry id and folder name. One
-/// that can't be read is left out, as if the skill wasn't scanned.
-pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), SkillScan>> {
+/// Every current result as the user sees it. One that can't be read is left out,
+/// as if the skill wasn't scanned.
+pub fn read_scans(conn: &Connection) -> AppResult<HashMap<SkillKey, SkillScan>> {
+    read_current(conn, None)
+}
+
+/// The current result of one skill as the user sees it, if there is one.
+pub fn read_scan(conn: &Connection, skill: &SkillKey) -> AppResult<Option<SkillScan>> {
+    Ok(read_current(conn, Some(skill))?.remove(skill))
+}
+
+fn read_current(
+    conn: &Connection,
+    only: Option<&SkillKey>,
+) -> AppResult<HashMap<SkillKey, SkillScan>> {
+    let decisions = Decisions::read(conn)?;
     let mut statement = conn.prepare(&format!(
         "SELECT skill.registry_id, skill.folder_name, scan.findings, scan.unscanned_files, scan.refusal
          FROM skill {CURRENT_SCAN}
-         WHERE scan.findings IS NOT NULL"
+         WHERE scan.findings IS NOT NULL
+           AND (:registry_id IS NULL
+                OR (skill.registry_id = :registry_id AND skill.folder_name = :folder_name))"
     ))?;
     let rows = statement
         .query_map(
-            named_params! { ":scanner_version": SCANNER_VERSION },
+            named_params! {
+                ":scanner_version": SCANNER_VERSION,
+                ":registry_id": only.map(|(registry_id, _)| registry_id),
+                ":folder_name": only.map(|(_, folder_name)| folder_name),
+            },
             |row| {
                 Ok((
                     (row.get(0)?, row.get(1)?),
@@ -117,18 +151,22 @@ pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), Skil
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(key, findings, unscanned_files, refusal)| {
+        .filter_map(|(skill, findings, unscanned_files, refusal)| {
             if let Some(reason) = refusal {
-                return Some((key, SkillScan::Refused { reason }));
+                return Some((skill, SkillScan::Refused { reason }));
             }
             let saved: Vec<Finding> = serde_json::from_str(&findings).ok()?;
-            let mut findings: Vec<_> = saved.iter().map(Finding::shown).collect();
+            let accepted = decisions.accepted_in(&skill);
+            let mut findings: Vec<_> = saved
+                .iter()
+                .map(|finding| finding.shown(&decisions.trusted, accepted))
+                .collect();
             findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity));
             let scan = SkillScan::Done {
                 findings,
                 unscanned_files: serde_json::from_str(&unscanned_files).ok()?,
             };
-            Some((key, scan))
+            Some((skill, scan))
         })
         .collect())
 }

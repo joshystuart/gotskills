@@ -135,7 +135,7 @@ mod tests {
     fn fresh_database_has_the_final_schema_and_pragmas() {
         let dir = tempfile::tempdir().unwrap();
         let db = open_database(&dir.path().join("cache.sqlite")).unwrap();
-        assert_eq!(user_version(&db).unwrap(), 16);
+        assert_eq!(user_version(&db).unwrap(), 17);
         assert_eq!(count(&db, "PRAGMA foreign_keys"), 1);
         let mode: String = db
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -149,6 +149,8 @@ mod tests {
             "telemetry_event",
             "app_setting",
             "skill_scan",
+            "accepted_finding",
+            "trusted_installer",
         ] {
             let found = count(
                 &db,
@@ -200,7 +202,7 @@ mod tests {
             .unwrap();
         drop(previous);
         let db = open_database(&path).unwrap();
-        assert_eq!(user_version(&db).unwrap(), 16);
+        assert_eq!(user_version(&db).unwrap(), 17);
         let (branch, colour, name): (String, Option<String>, Option<String>) = db
             .query_row(
                 "SELECT branch, colour, name FROM registry WHERE id = 'saved'",
@@ -334,10 +336,41 @@ mod tests {
             .unwrap();
         drop(first);
         let second = open_database(&path).unwrap();
-        assert_eq!(user_version(&second).unwrap(), 16);
+        assert_eq!(user_version(&second).unwrap(), 17);
         assert_eq!(
             count(&second, "SELECT count(*) FROM registry WHERE id = 'r1'"),
             1
+        );
+    }
+
+    #[test]
+    fn upgrading_schema_15_keeps_registries_skills_installs_and_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let previous = legacy(&path, 15);
+        previous
+            .execute_batch(
+                "INSERT INTO registry (id, url, branch, canonical_key, created_at, updated_at)
+                 VALUES ('saved', 'https://example.test/saved', 'main', 'saved', '2026-01-01', '2026-01-01');
+                 INSERT INTO skill (registry_id, folder_name, name, description)
+                 VALUES ('saved', 'alpha', 'Alpha', 'Retained skill');
+                 INSERT INTO install_record (target, folder_name, registry_id, content_hash, provenance_sha, method, paths, cli_version, installed_at)
+                 VALUES ('~/.agents/skills', 'alpha', 'saved', 'hash', 'sha', 'copy', '[]', '1.7.0', '2026-01-01');
+                 INSERT INTO skill_scan (registry_id, folder_name, content_hash, scanner_version, complete, findings, unscanned_files)
+                 VALUES ('saved', 'alpha', 'hash', 1, 1, '[]', '[]');",
+            )
+            .unwrap();
+        drop(previous);
+        let db = open_database(&path).unwrap();
+        for table in ["registry", "skill", "install_record", "skill_scan"] {
+            assert_eq!(count(&db, &format!("SELECT count(*) FROM {table}")), 1);
+        }
+        for table in ["accepted_finding", "trusted_installer"] {
+            assert_eq!(count(&db, &format!("SELECT count(*) FROM {table}")), 0);
+        }
+        assert_eq!(
+            count(&db, "SELECT count(*) FROM pragma_foreign_key_check"),
+            0
         );
     }
 
@@ -359,7 +392,7 @@ mod tests {
         .unwrap();
         drop(v3);
         let db = open_database(&path).unwrap();
-        assert_eq!(user_version(&db).unwrap(), 16);
+        assert_eq!(user_version(&db).unwrap(), 17);
         let installation: String = db
             .query_row(
                 "SELECT installation_id FROM telemetry_event WHERE event_id = 'event-a'",
@@ -417,6 +450,6 @@ mod tests {
     #[test]
     fn migrations_are_numbered_contiguously() {
         let versions: Vec<i64> = MIGRATIONS.iter().map(|(v, _)| *v).collect();
-        assert_eq!(versions, (1..=16).collect::<Vec<_>>());
+        assert_eq!(versions, (1..=17).collect::<Vec<_>>());
     }
 }

@@ -22,11 +22,12 @@ use crate::backend::registry_menu::{
 use crate::backend::Backend;
 use crate::error::{AppError, AppResult};
 use crate::types::{
-    AddRegistryRequest, AppUpdateState, Appearance, CatalogueSnapshot, CompareInstallsRequest,
-    FontSize, InstallComparison, InstallRequest, InstallResult, ReconcileReport, ReconcileRequest,
-    RegistryMenuAction, RegistryMenuRequest, RegistryRecord, RegistrySyncStatus, SkillFileContent,
-    SkillFileList, SkillFileReadRequest, SkillFileRequest, SyncAllResult, SyncStatus,
-    TargetDetection, Theme, UninstallRequest, UninstallResult, UpdateRegistryRequest,
+    AcceptFindingsRequest, AddRegistryRequest, AppUpdateState, Appearance, CatalogueSnapshot,
+    CompareInstallsRequest, FontSize, InstallComparison, InstallRequest, InstallResult,
+    ReconcileReport, ReconcileRequest, RegistryMenuAction, RegistryMenuRequest, RegistryRecord,
+    RegistrySyncStatus, SkillFileContent, SkillFileList, SkillFileReadRequest, SkillFileRequest,
+    SyncAllResult, SyncStatus, TargetDetection, Theme, TrustedInstaller, UninstallRequest,
+    UninstallResult, UpdateRegistryRequest,
 };
 
 /// The label of the window every command acts on.
@@ -162,6 +163,43 @@ pub async fn get_scan_skills(backend: State<'_, Arc<Backend>>) -> AppResult<bool
 #[tauri::command]
 pub async fn set_scan_skills(backend: State<'_, Arc<Backend>>, enabled: bool) -> AppResult<()> {
     run(&backend, move |backend| backend.set_scan_skills(enabled)).await
+}
+
+#[tauri::command]
+pub async fn accept_findings(
+    backend: State<'_, Arc<Backend>>,
+    request: AcceptFindingsRequest,
+) -> AppResult<()> {
+    run(&backend, move |backend| backend.accept_findings(&request)).await
+}
+
+#[tauri::command]
+pub async fn list_trusted_installers(
+    backend: State<'_, Arc<Backend>>,
+) -> AppResult<Vec<TrustedInstaller>> {
+    run(&backend, |backend| backend.list_trusted_installers()).await
+}
+
+#[tauri::command]
+pub async fn add_trusted_installer(
+    backend: State<'_, Arc<Backend>>,
+    address: String,
+) -> AppResult<()> {
+    run(&backend, move |backend| {
+        backend.add_trusted_installer(&address)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_trusted_installer(
+    backend: State<'_, Arc<Backend>>,
+    address: String,
+) -> AppResult<()> {
+    run(&backend, move |backend| {
+        backend.remove_trusted_installer(&address)
+    })
+    .await
 }
 
 #[tauri::command]

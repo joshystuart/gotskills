@@ -8,6 +8,8 @@ A skill is instructions and scripts that an agent follows with the user's own ac
 
 **The backend owns the result.** It reads the same resolved file list that an install writes, under the same lock as the sync, so what was scanned is what gets installed. The renderer only shows what it is given. Decisions that depend on a scan belong in the backend too, where an out-of-date screen can't get around them.
 
+**The backend holds a Flagged Skill back.** Install, update, repair, replace and Auto Update share one path, and it refuses a skill with a high or critical Finding the user hasn't accepted, before anything is written. The check and the copy happen under the registry's lock, on the same snapshot. Accepting names the Findings the user was shown, so one that arrived in the meantime still holds the skill back. Accepting covers one skill; trusting an installer's address covers every skill, so it is a separate choice and off by default.
+
 **It can be turned off.** Some people only use registries they control, and false alarms on their own skills are noise. Scanning is on until the user turns it off, and an unreadable setting counts as on.
 
 ## Considered options
@@ -19,4 +21,4 @@ A skill is instructions and scripts that an agent follows with the user's own ac
 
 ## Consequences
 
-Rules only improve when we refresh the port, and each change raises the scanner version so that every skill is scanned again. Trust in installers is applied when a result is read, not saved in it, so changing the list needs no new scan. Each Finding has a fingerprint made from its rule, file and matched text, so it can be recognised in a later version of the skill.
+Rules only improve when we refresh the port, and each change raises the scanner version so that every skill is scanned again. Trust in installers is applied when a result is read, not saved in it, so changing the list needs no new scan. Each Finding has a fingerprint made from its rule, file and matched text, so it can be recognised in a later version of the skill. Accepted Findings are saved by fingerprint, so changing how a fingerprint is made asks users to accept again.

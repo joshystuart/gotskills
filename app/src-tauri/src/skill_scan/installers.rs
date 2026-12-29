@@ -2,6 +2,7 @@
 //! don't flag a skill. Trust is applied when results are read, never saved in
 //! them, so changing the list needs no new scan.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -43,6 +44,61 @@ pub fn built_in_tool(address: &str) -> Option<&'static str> {
         .iter()
         .find(|(_, known)| *known == address)
         .map(|(tool, _)| *tool)
+}
+
+/// The addresses the user added. The built-in ones are always trusted as well.
+#[derive(Debug, Clone, Default)]
+pub struct TrustedInstallers {
+    pub added: BTreeSet<String>,
+}
+
+impl TrustedInstallers {
+    /// Why a plain command that runs this address isn't a danger, if it is
+    /// trusted.
+    pub fn explanation(&self, address: &str) -> Option<String> {
+        match built_in_tool(address) {
+            Some(tool) => Some(format!("Runs the official {tool} installer.")),
+            None => self
+                .added
+                .contains(address)
+                .then(|| "Runs an installer you trust.".to_string()),
+        }
+    }
+}
+
+/// The form in which an address the user typed is trusted, or the reason it
+/// can't be.
+pub fn trusted_form(typed: &str) -> Result<String, String> {
+    const HTTPS: &str = "Enter a full address that starts with https://.";
+    let typed = typed.trim();
+    let url = Url::parse(typed).map_err(|_| HTTPS)?;
+    if url.scheme() != "https" {
+        return Err(HTTPS.into());
+    }
+    let after_scheme = typed.split_once("//").map_or("", |(_, rest)| rest);
+    let site = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let problem = if typed.contains('*') {
+        "Enter one exact address, without a wildcard."
+    } else if site.contains('@') {
+        "Leave out the user name and the “@”."
+    } else if site.contains(':') {
+        "Leave out the port."
+    } else if url.query().is_some() || url.fragment().is_some() {
+        "Leave out everything from the “?” or “#” on."
+    } else {
+        ""
+    };
+    if !problem.is_empty() {
+        return Err(problem.into());
+    }
+    let address = plain_ascii(typed);
+    if !can_be_trusted(&address) {
+        return Err("This address has characters that can’t be trusted.".into());
+    }
+    match built_in_tool(&address) {
+        Some(tool) => Err(format!("The official {tool} installer is already trusted.")),
+        None => Ok(address),
+    }
 }
 
 /// Whether `address` is written the one way that can be trusted: plain `https`

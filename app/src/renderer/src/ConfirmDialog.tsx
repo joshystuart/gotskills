@@ -5,6 +5,8 @@ interface ConfirmDialogProps {
   children: ReactNode
   confirmLabel: string
   confirmDisabled: boolean
+  /** Makes room for more than a short question. */
+  wide?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
@@ -14,6 +16,7 @@ export function ConfirmDialog({
   children,
   confirmLabel,
   confirmDisabled,
+  wide = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps): JSX.Element {
@@ -30,7 +33,7 @@ export function ConfirmDialog({
   return (
     <div className="modal-backdrop" role="presentation" onClick={onCancel}>
       <div
-        className="modal"
+        className={wide ? 'modal modal-wide' : 'modal'}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}
