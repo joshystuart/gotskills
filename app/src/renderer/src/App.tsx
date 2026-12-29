@@ -19,6 +19,7 @@ import { deriveInstallWork, runBulkInstall } from './bulkInstall'
 import { deriveUninstallWork, runBulkUninstall } from './bulkUninstall'
 import { runBulkUpdate } from './bulkUpdate'
 import { AppearanceSettings } from './AppearanceSettings'
+import { GeneralSettings } from './GeneralSettings'
 import { findingsToAccept, isFlagged, sameFindings } from './findings'
 import { applyFontSize } from './fontSize'
 import { SecurityFindings } from './SecurityFindings'
@@ -244,6 +245,17 @@ export function App({ api }: AppProps): JSX.Element {
       offAutoUpdate()
     }
   }, [api])
+
+  useEffect(
+    () =>
+      api.onShowUpdates(() => {
+        setSettingsOpen(false)
+        setRegistryFilter('all')
+        setSearchQuery('')
+        setView('updates')
+      }),
+    [api]
+  )
 
   useEffect(() => {
     void api
@@ -1003,6 +1015,7 @@ export function App({ api }: AppProps): JSX.Element {
 
         {settingsOpen ? (
           <SettingsView
+            generalSettings={<GeneralSettings api={api} />}
             syncSettings={<SyncSettings api={api} />}
             securitySettings={<SecuritySettings api={api} />}
             appearanceSettings={<AppearanceSettings api={api} />}

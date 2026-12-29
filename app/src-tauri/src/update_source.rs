@@ -6,6 +6,7 @@ use tauri::AppHandle;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::backend::app_update::UpdateSource;
+use crate::tray::restart_with_window;
 
 struct Staged {
     update: Update,
@@ -75,7 +76,7 @@ impl UpdateSource for TauriUpdateSource {
             return;
         };
         if update.install(bytes).is_ok() {
-            self.app.restart();
+            restart_with_window(&self.app);
         }
     }
 }

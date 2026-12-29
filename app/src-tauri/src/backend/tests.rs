@@ -893,6 +893,46 @@ fn without_auto_update_a_sync_leaves_installs_behind() {
 }
 
 #[test]
+fn pending_updates_lists_installed_skills_that_are_behind() {
+    let h = harness();
+    without_default(&h.backend);
+    let source = remote(&["alpha", "beta", "gamma"]);
+    let registry = add(&h.backend, source.path());
+    for folder in ["alpha", "beta"] {
+        h.backend
+            .install(&install_request(
+                &registry,
+                folder,
+                &["~/.claude/skills", "~/.agents/skills"],
+            ))
+            .unwrap();
+    }
+    assert!(h.backend.pending_updates().unwrap().is_empty());
+
+    change_remote(source.path(), &["alpha", "gamma"], "changed");
+    h.backend.sync_registry(&registry.id).unwrap();
+    let first = h.backend.pending_updates().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].skill_id, skill_id(&registry.id, "alpha"));
+    assert_eq!(first[0].name, "alpha");
+
+    change_remote(source.path(), &["alpha"], "changed again");
+    h.backend.sync_registry(&registry.id).unwrap();
+    let second = h.backend.pending_updates().unwrap();
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0].content_hash, first[0].content_hash);
+
+    h.backend
+        .install(&install_request(
+            &current(&h.backend, &registry.id),
+            "alpha",
+            &["~/.claude/skills", "~/.agents/skills"],
+        ))
+        .unwrap();
+    assert!(h.backend.pending_updates().unwrap().is_empty());
+}
+
+#[test]
 fn syncing_emits_status_and_toggles_busy() {
     let h = harness();
     without_default(&h.backend);

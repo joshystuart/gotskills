@@ -38,6 +38,7 @@ interface SettingsViewProps {
   agents: SupportedAgent[]
   appearanceSettings: JSX.Element
   appUpdateSettings: JSX.Element
+  generalSettings: JSX.Element
   syncSettings: JSX.Element
   securitySettings: JSX.Element
   registryBusy: boolean
@@ -455,6 +456,7 @@ export function SettingsView({
   agents,
   appearanceSettings,
   appUpdateSettings,
+  generalSettings,
   syncSettings,
   securitySettings,
   registryBusy,
@@ -472,6 +474,7 @@ export function SettingsView({
     <main className="settings" aria-label="Settings">
       <div className="settings-panel">
         {appearanceSettings}
+        {generalSettings}
         {appUpdateSettings}
         {syncSettings}
         {securitySettings}

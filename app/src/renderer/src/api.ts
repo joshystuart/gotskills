@@ -74,6 +74,8 @@ function subscribe<T>(event: string, cb: (payload: T) => void): Unsubscribe {
 
 const api: RendererApi = {
   chooseRegistryFolder: () => call('chooseRegistryFolder'),
+  getStartAtLogin: () => call('getStartAtLogin'),
+  setStartAtLogin: (enabled) => call('setStartAtLogin', { enabled }),
   getSyncConcurrency: () => call('getSyncConcurrency'),
   setSyncConcurrency: (concurrency) => call('setSyncConcurrency', { concurrency }),
   getScanSkills: () => call('getScanSkills'),
@@ -112,6 +114,7 @@ const api: RendererApi = {
   onSyncStatus: (cb) => subscribe(IpcEvent.syncStatus, cb),
   onCatalogueUpdated: (cb) => subscribe<void>(IpcEvent.catalogueUpdated, () => cb()),
   onAutoUpdateResult: (cb) => subscribe(IpcEvent.autoUpdateResult, cb),
+  onShowUpdates: (cb) => subscribe<void>(IpcEvent.showUpdates, () => cb()),
 }
 
 /** The Tauri-backed renderer API. */

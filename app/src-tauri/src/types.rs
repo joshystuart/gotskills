@@ -20,6 +20,7 @@ pub mod events {
     pub const SYNC_STATUS: &str = "sync:status";
     pub const CATALOGUE_UPDATED: &str = "catalogue:updated";
     pub const AUTO_UPDATE_RESULT: &str = "catalogue:autoUpdateResult";
+    pub const SHOW_UPDATES: &str = "view:showUpdates";
 }
 
 /// Composite Skill id: `registryId/folderName`.
