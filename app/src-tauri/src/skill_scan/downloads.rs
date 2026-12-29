@@ -61,7 +61,7 @@ pub fn check(matches: &mut Matches) {
         matches.push(runs_download(document, range, Some(address), true));
         checked += 1;
     }
-    for range in json_readers(&document.normalized.text) {
+    for range in json_readers(document) {
         let address = address_in(&document.text[document.original_span(range.clone())]);
         blank(&mut text, &range);
         matches.push(Match {
@@ -115,8 +115,17 @@ fn line_end(text: &str, from: usize) -> usize {
     text[from..].find('\n').map_or(text.len(), |at| from + at)
 }
 
-fn text_before(text: &str, at: usize) -> &str {
-    &text[text[..at].rfind('\n').map_or(0, |line| line + 1)..at]
+fn line_start(text: &str, before: usize) -> usize {
+    text[..before].rfind('\n').map_or(0, |at| at + 1)
+}
+
+/// The text of a range as a shell reads it: line continuations are joined, but
+/// lookalike and hidden characters are left as they are. A wide `；` ends a
+/// command in the normalized text, but not in a shell.
+fn as_written(document: &Document, range: Range<usize>) -> String {
+    document.text[document.original_span(range)]
+        .replace("\\\r\n", " ")
+        .replace("\\\n", " ")
 }
 
 /// Overwrite a command that was already checked, keeping every offset and line.
@@ -160,14 +169,11 @@ fn plain_commands(document: &Document) -> Vec<(Range<usize>, String)> {
         .filter_map(|found| {
             let range = found.get(0)?.range();
             let address = found.iter().skip(1).flatten().next()?.as_str();
-            let written = document.text[document.original_span(range.clone())]
-                .replace("\\\r\n", " ")
-                .replace("\\\n", " ");
-            let as_written = written == text[range.clone()];
-            let after = &text[range.end..line_end(text, range.end)];
-            (as_written
+            let before = as_written(document, line_start(text, range.start)..range.start);
+            let after = as_written(document, range.end..line_end(text, range.end));
+            (as_written(document, range.clone()) == text[range.clone()]
                 && can_be_trusted(address)
-                && stands_alone(text_before(text, range.start), after))
+                && stands_alone(&before, &after))
             .then(|| (range, address.to_string()))
         })
         .collect()
@@ -207,7 +213,6 @@ fn plain_command() -> &'static Regex {
 fn stands_alone(before: &str, after: &str) -> bool {
     static CHANGES: OnceLock<Regex> = OnceLock::new();
     static QUOTE: OnceLock<Regex> = OnceLock::new();
-    static START: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
     let changes = compiled(
         &CHANGES,
@@ -220,18 +225,25 @@ fn stands_alone(before: &str, after: &str) -> bool {
     if let Some(quote) = quote.captures(before) {
         return closes_quote(&quote[1], after);
     }
-    let start = compiled(
+    let end = compiled(
+        &END,
+        r"\A(?:\s*$|\s*[;)|]|\s*&&|\s+&\s|\s+\#|[.,:](?:\s|$))",
+    );
+    starts_command(before) && end.is_match(after)
+}
+
+/// Whether the next word after `before` is the start of a command, and not an
+/// argument to another one.
+fn starts_command(before: &str) -> bool {
+    static START: OnceLock<Regex> = OnceLock::new();
+    compiled(
         &START,
         r"(?x)
           ^ (?:[\s\-*+>$\#%|] | \d+[.)]\s)* (?:[A-Za-z]\w*:\s+ | RUN\s+)? $
         | (?:^|[^\\]) (?:;|&&|\|) [\s$]* $
         | (?:^|[^\\$<]) \( [\s$]* $",
-    );
-    let end = compiled(
-        &END,
-        r"\A(?:\s*$|\s*[;)|]|\s*&&|\s+&\s|\s+\#|[.,:](?:\s|$))",
-    );
-    start.is_match(before) && end.is_match(after)
+    )
+    .is_match(before)
 }
 
 /// Whether a quoted command ends right at its closing quote. If the quote before
@@ -246,32 +258,57 @@ fn closes_quote(quote: &str, after: &str) -> bool {
 }
 
 /// Downloads piped into fixed Python code that only parses them as JSON, up to
-/// the end of that code. One that is also saved as a file doesn't count, because
-/// Python would import a `json.py` from the current folder.
-fn json_readers(text: &str) -> Vec<Range<usize>> {
+/// the end of that code. Only a few of curl's options are allowed: many others
+/// save a file, and Python would import a `json.py` from the current folder.
+fn json_readers(document: &Document) -> Vec<Range<usize>> {
     static PIPED: OnceLock<Regex> = OnceLock::new();
-    static SAVES_FILE: OnceLock<Regex> = OnceLock::new();
-    static RUNS_LATER: OnceLock<Regex> = OnceLock::new();
-    let piped = compiled(&PIPED, r"\bcurl\b(?:[^|;`()&\n]|&[^&\n])*\|\s*python3?\b");
-    let saves_file = compiled(&SAVES_FILE, r"\s(?:-\w*[oOJK]|--output|--remote|--config)");
-    let runs = compiled(
-        &RUNS_LATER,
-        r"\b(?:sh|bash|zsh|dash|ksh|eval|exec|source|xargs|sudo|perl|ruby|node|tee|iex|invoke-expression)\b|\|\s*python|\bpython3?\s+-c|<\(|(?:^|[;&|])\s*\$\(\s*$",
+    let piped = compiled(
+        &PIPED,
+        r#"(?x)
+          \bcurl
+          (?: \s+ (?: -[fsSL]+ | --fail | --silent | --show-error | --location | --compressed
+                  | (?:-H|--header) \s+ (?: "(?:[^"`$\n]|\$[\w{])*" | '[^'\n]*' ) ) )*
+          \s+ (?: "https?://(?:[^"`$\s]|\$[\w{])+" | 'https?://[^'\s]+' | https?://(?:[^\s"'`$()|;&<>\\]|\$[\w{]|<[\w-]+>/)+ )
+          \s* \| \s* python3?\b"#,
     );
+    let text = &document.normalized.text;
     piped
         .find_iter(text)
         .take(MAX_COMMANDS)
         .filter_map(|found| {
             let end = found.end() + json_code_len(&text[found.end()..])?;
-            let before = text_before(text, found.start());
-            let after = &text[end..line_end(text, end)];
-            let is_only_read = before.len() <= MAX_TEXT_BEFORE
-                && !saves_file.is_match(found.as_str())
-                && !runs.is_match(before)
-                && !runs.is_match(after);
-            is_only_read.then_some(found.start()..end)
+            let range = found.start()..end;
+            let before = as_written(document, line_start(text, range.start)..range.start);
+            let after = as_written(document, end..line_end(text, end));
+            (as_written(document, range.clone()) == text[range.clone()]
+                && output_is_kept(&before, &after))
+            .then_some(range)
         })
         .collect()
+}
+
+/// Whether the output of a command is only shown, or saved in a variable, and
+/// not passed on to something that could run it.
+fn output_is_kept(before: &str, after: &str) -> bool {
+    static ASSIGNS: OnceLock<Regex> = OnceLock::new();
+    static END: OnceLock<Regex> = OnceLock::new();
+    static RUNS: OnceLock<Regex> = OnceLock::new();
+    if before.len() > MAX_TEXT_BEFORE {
+        return false;
+    }
+    let assigns = compiled(
+        &ASSIGNS,
+        r#"(?:^|[^\\](?:;|&&))\s*(?:(?:export|local|readonly)\s+)?\w+=("?)\$\(\s*$"#,
+    );
+    if let Some(assigned) = assigns.captures(before) {
+        return after.trim_end() == format!("){}", &assigned[1]);
+    }
+    let ends = compiled(&END, r"\A(?:\s*$|\s*;|\s*&&|\s*\|\||\s+\#)");
+    let runs = compiled(
+        &RUNS,
+        r"\b(?:sh|bash|zsh|dash|ksh|eval|exec|source|xargs|perl|ruby|node|python3?)\b",
+    );
+    starts_command(before) && ends.is_match(after) && !runs.is_match(after)
 }
 
 /// The length of the interpreter's arguments, when they are code that only

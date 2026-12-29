@@ -190,7 +190,12 @@ fn scan_files(tree: &SkillTree, content_hash: &str) -> ScannedFiles {
     let mut complete = true;
     for (path, real) in files {
         match document::read(&path, real) {
-            Ok(Contents::Text(document)) => findings.extend(scan_document(&document)),
+            Ok(Contents::Text(document)) => {
+                findings.extend(scan_document(&document));
+                if document.is_data {
+                    unscanned.push(path);
+                }
+            }
             Ok(Contents::Program { format, digest }) => findings.extend(vec![Finding {
                 excerpt: format!("{format} program"),
                 ..Finding::whole_file(&PROGRAM, path, &digest)

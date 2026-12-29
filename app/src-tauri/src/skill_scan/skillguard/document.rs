@@ -64,18 +64,21 @@ pub struct Document {
     pub anomalies: Vec<Anomaly>,
     /// A hash of the whole file, including any part that wasn't scanned.
     pub digest: String,
+    /// Whether this looks like data, not text. It is still searched for
+    /// commands, because some shells run a file whatever else it holds.
+    pub is_data: bool,
     line_starts: Vec<usize>,
 }
 
 impl Document {
-    fn new(path: &str, bytes: Vec<u8>, digest: String, oversized: bool) -> Self {
+    fn new(path: &str, bytes: Vec<u8>, digest: String, oversized: bool, is_data: bool) -> Self {
         let mut anomalies = Vec::new();
-        if oversized {
+        if oversized && !is_data {
             anomalies.push(Anomaly::Oversized);
         }
         let has_nul = bytes.contains(&0);
         let text = String::from_utf8(bytes);
-        if has_nul || text.is_err() {
+        if (has_nul || text.is_err()) && !is_data {
             anomalies.push(Anomaly::BadEncoding);
         }
         let text =
@@ -89,6 +92,7 @@ impl Document {
             text,
             anomalies,
             digest,
+            is_data,
             line_starts,
         }
     }
@@ -158,14 +162,17 @@ pub fn read(path: &str, real: &Path) -> io::Result<Contents> {
             digest: digest(real)?,
         });
     }
-    if !is_text(path, &bytes) {
-        return Ok(Contents::Binary);
-    }
+    let is_data = match kind(path, &bytes) {
+        Kind::Text => false,
+        Kind::Unknown => true,
+        Kind::Binary => return Ok(Contents::Binary),
+    };
     Ok(Contents::Text(Document::new(
         path,
         bytes,
         digest(real)?,
         size > MAX_FILE_BYTES,
+        is_data,
     )))
 }
 
@@ -204,20 +211,32 @@ fn program_format(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Whether to scan a file as text. A file with an unknown extension is data only
-/// when its first line has a NUL byte. That is how a shell decides what it can
-/// run, so padding a script with other bytes doesn't hide it.
-fn is_text(path: &str, bytes: &[u8]) -> bool {
+enum Kind {
+    Text,
+    Binary,
+    /// Not text, and its extension doesn't say what it is.
+    Unknown,
+}
+
+fn kind(path: &str, bytes: &[u8]) -> Kind {
     let is_script = bytes.starts_with(b"#!");
     let is_utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
     let extension = extension(path);
     if is_script || is_utf16 || TEXT_EXTENSIONS.contains(&extension.as_str()) {
-        return true;
+        return Kind::Text;
     }
     if BINARY_EXTENSIONS.contains(&extension.as_str()) {
         let sniffed = &bytes[..bytes.len().min(SNIFF_BYTES)];
-        return !sniffed.contains(&0) && is_utf8(sniffed);
+        return if !sniffed.contains(&0) && is_utf8(sniffed) {
+            Kind::Text
+        } else {
+            Kind::Binary
+        };
     }
     let first_line = bytes.split(|byte| *byte == b'\n').next();
-    !first_line.is_some_and(|line| line.contains(&0))
+    if first_line.is_some_and(|line| line.contains(&0)) {
+        Kind::Unknown
+    } else {
+        Kind::Text
+    }
 }
