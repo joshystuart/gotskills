@@ -932,6 +932,7 @@ describe('Console sidebar', () => {
   it('holds the brand, the views, the sync status and the Settings entry', async () => {
     render(<App api={fakeApi(syncStatus({ lastSyncedAt: new Date().toISOString() }))} />)
     const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' })
+    await screen.findByText('Synced')
 
     expect(within(sidebar).getByText('Got Skills')).toBeInTheDocument()
     expect(viewButton('Catalogue')).toBeInTheDocument()
