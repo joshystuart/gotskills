@@ -54,7 +54,7 @@ use crate::registries::{
 use crate::registry_url::canonicalize_registry_url;
 use crate::skill_scan::{
     scan_skill,
-    store::{save_scan, skills_to_scan},
+    store::{save_scan, skills_to_scan, SkillToScan},
     ScannedFiles,
 };
 use crate::telemetry::TelemetryEventType;
@@ -417,7 +417,7 @@ impl Backend {
             self.emit_status();
             let outcome = self.sync_locked(registry);
             if matches!(&outcome, Ok((status, _)) if status.phase == SyncPhase::Synced) {
-                self.scan_snapshot(registry);
+                self.scan_snapshot(registry).ok();
             }
             self.runtime().syncing.remove(&registry.id);
             outcome
@@ -425,47 +425,49 @@ impl Backend {
     }
 
     /// Scan every skill in a registry's snapshot that has no current result. The
-    /// caller holds the registry's mirror lock. A scan that can't be saved is
-    /// left for the next sync, because it must never fail this one.
-    fn scan_snapshot(&self, registry: &StoredRegistry) {
-        if let Err(error) = self.try_scan_snapshot(registry) {
-            eprintln!("[skill scan] {}: {error}", registry.id);
-        }
-    }
-
-    fn try_scan_snapshot(&self, registry: &StoredRegistry) -> AppResult<()> {
-        if !self.get_scan_skills() {
-            return Ok(());
-        }
+    /// caller holds the registry's mirror lock. A skill whose result can't be
+    /// saved is left for the next sync, because it must never fail this one.
+    fn scan_snapshot(&self, registry: &StoredRegistry) -> AppResult<()> {
         let revision = self.snapshot_revision(&registry.id)?;
         let listed = get_marker(&self.db(), &registry.id)?;
         if listed.and_then(|marker| marker.last_sync_revision).as_ref() != Some(&revision) {
             return Ok(());
         }
-        let mirror_path = self.paths.mirror(&registry.id);
         let skills = skills_to_scan(&self.db(), &registry.id)?;
         for skill in skills {
             if !self.get_scan_skills() {
                 break;
             }
-            let skill_dir = skill_dir_for(
-                &SkillFilesDeps {
-                    conn: &self.db(),
-                    mirror_path_for: &|id| self.paths.mirror(id),
-                },
-                &registry.id,
-                &skill.folder_name,
-            )?;
-            let (scan, has_links) =
-                match SkillTree::from_mirror(registry.source, &mirror_path, &skill_dir) {
-                    Ok(tree) => (scan_skill(&tree, &skill.content_hash), tree.has_links()),
-                    Err(RefusedSkill::Io(_)) => (ScannedFiles::failed(&skill.content_hash), true),
-                    Err(_) => continue,
-                };
-            let linked_revision = has_links.then_some(revision.as_str());
-            save_scan(&self.db(), &registry.id, &skill, linked_revision, &scan)?;
+            if let Err(error) = self.scan_listed_skill(registry, &revision, &skill) {
+                eprintln!("[skill scan] skip {}: {error}", skill.folder_name);
+            }
         }
         Ok(())
+    }
+
+    fn scan_listed_skill(
+        &self,
+        registry: &StoredRegistry,
+        revision: &str,
+        skill: &SkillToScan,
+    ) -> AppResult<()> {
+        let skill_dir = skill_dir_for(
+            &SkillFilesDeps {
+                conn: &self.db(),
+                mirror_path_for: &|id| self.paths.mirror(id),
+            },
+            &registry.id,
+            &skill.folder_name,
+        )?;
+        let mirror_path = self.paths.mirror(&registry.id);
+        let (scan, has_links) =
+            match SkillTree::from_mirror(registry.source, &mirror_path, &skill_dir) {
+                Ok(tree) => (scan_skill(&tree, &skill.content_hash), tree.has_links()),
+                Err(RefusedSkill::Io(_)) => (ScannedFiles::failed(&skill.content_hash), true),
+                Err(_) => return Ok(()),
+            };
+        let linked_revision = has_links.then_some(revision);
+        save_scan(&self.db(), &registry.id, skill, linked_revision, &scan)
     }
 
     /// Scan the current snapshot of every enabled registry, without a sync.
@@ -473,7 +475,8 @@ impl Backend {
         let registries = list_registries(&self.db(), false).unwrap_or_default();
         for registry in registries.iter().filter(|registry| registry.enabled) {
             self.mirror_mutex(&registry.id)
-                .run_exclusive(|| self.scan_snapshot(registry));
+                .run_exclusive(|| self.scan_snapshot(registry))
+                .ok();
             self.events.catalogue_updated();
         }
     }

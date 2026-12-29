@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::normalize::{normalize_for_matching, NormalizedText};
 use crate::mirror::local::{hash_file, hex_digest};
+use crate::mirror::skill_files::is_utf8;
 
 /// Larger text files have only their start and end scanned.
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -203,33 +204,20 @@ fn program_format(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Whether to scan a file as text. A file with an unknown extension is data only
+/// when its first line has a NUL byte. That is how a shell decides what it can
+/// run, so padding a script with other bytes doesn't hide it.
 fn is_text(path: &str, bytes: &[u8]) -> bool {
     let is_script = bytes.starts_with(b"#!");
     let is_utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
     let extension = extension(path);
-    if is_script || TEXT_EXTENSIONS.contains(&extension.as_str()) {
+    if is_script || is_utf16 || TEXT_EXTENSIONS.contains(&extension.as_str()) {
         return true;
     }
-    let sniffed = &bytes[..bytes.len().min(SNIFF_BYTES)];
-    let unreadable = unreadable_bytes(sniffed);
     if BINARY_EXTENSIONS.contains(&extension.as_str()) {
-        return unreadable == 0;
+        let sniffed = &bytes[..bytes.len().min(SNIFF_BYTES)];
+        return !sniffed.contains(&0) && is_utf8(sniffed);
     }
-    is_utf16 || unreadable * 10 <= sniffed.len()
-}
-
-/// How many bytes are NUL or not UTF-8. A character cut off at the end doesn't
-/// count.
-fn unreadable_bytes(bytes: &[u8]) -> usize {
-    let nul = bytes.iter().filter(|byte| **byte == 0).count();
-    let mut chunks = bytes.utf8_chunks().peekable();
-    let mut invalid = 0;
-    while let Some(chunk) = chunks.next() {
-        let cut_off = chunks.peek().is_none()
-            && std::str::from_utf8(chunk.invalid()).is_err_and(|error| error.error_len().is_none());
-        if !cut_off {
-            invalid += chunk.invalid().len();
-        }
-    }
-    nul + invalid
+    let first_line = bytes.split(|byte| *byte == b'\n').next();
+    !first_line.is_some_and(|line| line.contains(&0))
 }

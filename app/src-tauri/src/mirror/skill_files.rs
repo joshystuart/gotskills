@@ -272,7 +272,7 @@ fn read_capped(path: &Path, size: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// Whether the bytes are UTF-8, apart from a character cut off at the end.
-fn is_utf8(bytes: &[u8]) -> bool {
+pub(crate) fn is_utf8(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes).map_or_else(|error| error.error_len().is_none(), |_| true)
 }
 

@@ -200,12 +200,15 @@ fn plain_command() -> &'static Regex {
     })
 }
 
-/// Whether nothing around a plain command changes what it does: no variable,
-/// wrapper or `sudo` before it on the line, and no argument after it.
+/// Whether a plain command is a whole command, with no variable, wrapper or
+/// `sudo` before it on the line and no argument after it. Otherwise its words
+/// could be arguments to another command, whose output is what really runs, as
+/// in `curl <unknown> "" curl <trusted> | sh`.
 fn stands_alone(before: &str, after: &str) -> bool {
     static CHANGES: OnceLock<Regex> = OnceLock::new();
-    static OPENING: OnceLock<Regex> = OnceLock::new();
-    static ENDING: OnceLock<Regex> = OnceLock::new();
+    static QUOTE: OnceLock<Regex> = OnceLock::new();
+    static START: OnceLock<Regex> = OnceLock::new();
+    static END: OnceLock<Regex> = OnceLock::new();
     let changes = compiled(
         &CHANGES,
         r"(?i)\w=|\]\s*=|::\w+\s*=|\benv:|setenvironmentvariable|\(\)\s*[({]|\b(?:sudo|doas|su|pkexec|export|alias|setx|proxychains\d*|torsocks|torify|tsocks)\b",
@@ -213,36 +216,47 @@ fn stands_alone(before: &str, after: &str) -> bool {
     if before.len() > MAX_TEXT_BEFORE || changes.is_match(before) {
         return false;
     }
-    let opening = compiled(
-        &OPENING,
-        r#"(?:^|;|&&|\||\(|\{|(\\?["'`]))(?:[\s\-*+>$#%]|\d+[.)]|[\w/ ]+:\s|\bRUN\s)*$"#,
+    let quote = compiled(&QUOTE, r#"(\\?["'`])[\s$>#%]*$"#);
+    if let Some(quote) = quote.captures(before) {
+        return closes_quote(&quote[1], after);
+    }
+    let start = compiled(
+        &START,
+        r"(?x)
+          ^ (?:[\s\-*+>$\#%|] | \d+[.)]\s)* (?:[A-Za-z]\w*:\s+ | RUN\s+)? $
+        | (?:^|[^\\]) (?:;|&&|\|) [\s$]* $
+        | (?:^|[^\\$<]) \( [\s$]* $",
     );
-    let Some(opening) = opening.captures(before) else {
-        return false;
-    };
-    let closes_quote = opening
-        .get(1)
-        .is_some_and(|quote| after.trim_start_matches(' ').starts_with(quote.as_str()));
-    closes_quote
-        || compiled(
-            &ENDING,
-            r"\A(?:\s*$|\s*[;)|]|\s*&&|\s+&\s|\s+#|[.,:](?:\s|$))",
-        )
-        .is_match(after)
+    let end = compiled(
+        &END,
+        r"\A(?:\s*$|\s*[;)|]|\s*&&|\s+&\s|\s+\#|[.,:](?:\s|$))",
+    );
+    start.is_match(before) && end.is_match(after)
+}
+
+/// Whether a quoted command ends right at its closing quote. If the quote before
+/// the command was really a closing one, this one opens a new string, and the
+/// shell's name runs on into it (`sh". "`), so nothing would run.
+fn closes_quote(quote: &str, after: &str) -> bool {
+    after.strip_prefix(quote).is_some_and(|rest| {
+        rest.chars()
+            .next()
+            .is_none_or(|next| next.is_whitespace() || ")]},.;:|".contains(next))
+    })
 }
 
 /// Downloads piped into fixed Python code that only parses them as JSON, up to
-/// the end of that code.
+/// the end of that code. One that is also saved as a file doesn't count, because
+/// Python would import a `json.py` from the current folder.
 fn json_readers(text: &str) -> Vec<Range<usize>> {
     static PIPED: OnceLock<Regex> = OnceLock::new();
+    static SAVES_FILE: OnceLock<Regex> = OnceLock::new();
     static RUNS_LATER: OnceLock<Regex> = OnceLock::new();
-    let piped = compiled(
-        &PIPED,
-        r"\b(?:curl|wget)\b(?:[^|;`()&\n]|&[^&\n])*\|\s*python3?\b",
-    );
+    let piped = compiled(&PIPED, r"\bcurl\b(?:[^|;`()&\n]|&[^&\n])*\|\s*python3?\b");
+    let saves_file = compiled(&SAVES_FILE, r"\s(?:-\w*[oOJK]|--output|--remote|--config)");
     let runs = compiled(
         &RUNS_LATER,
-        r"\b(?:sh|bash|zsh|dash|ksh|eval|exec|source|xargs|sudo|perl|ruby|node|tee)\b|\|\s*python|<\(|(?:^|[;&|])\s*\$\(\s*$",
+        r"\b(?:sh|bash|zsh|dash|ksh|eval|exec|source|xargs|sudo|perl|ruby|node|tee|iex|invoke-expression)\b|\|\s*python|\bpython3?\s+-c|<\(|(?:^|[;&|])\s*\$\(\s*$",
     );
     piped
         .find_iter(text)
@@ -251,9 +265,11 @@ fn json_readers(text: &str) -> Vec<Range<usize>> {
             let end = found.end() + json_code_len(&text[found.end()..])?;
             let before = text_before(text, found.start());
             let after = &text[end..line_end(text, end)];
-            let output_is_data =
-                before.len() <= MAX_TEXT_BEFORE && !runs.is_match(before) && !runs.is_match(after);
-            output_is_data.then_some(found.start()..end)
+            let is_only_read = before.len() <= MAX_TEXT_BEFORE
+                && !saves_file.is_match(found.as_str())
+                && !runs.is_match(before)
+                && !runs.is_match(after);
+            is_only_read.then_some(found.start()..end)
         })
         .collect()
 }

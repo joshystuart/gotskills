@@ -2272,6 +2272,23 @@ fn a_skill_the_installer_refuses_is_not_scanned() {
 }
 
 #[test]
+fn an_unreadable_saved_result_does_not_break_the_catalogue() {
+    let h = harness();
+    without_default(&h.backend);
+    let source = remote(&["alpha", "beta"]);
+    add(&h.backend, source.path());
+    h.backend
+        .db()
+        .execute(
+            "UPDATE skill_scan SET findings = '{' WHERE folder_name = 'alpha'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(scan_of(&h.backend, "alpha"), SkillScan::Pending);
+    assert!(findings_of(&h.backend, "beta").is_empty());
+}
+
+#[test]
 fn switching_scanning_off_hides_results_and_scans_nothing() {
     let h = harness();
     without_default(&h.backend);

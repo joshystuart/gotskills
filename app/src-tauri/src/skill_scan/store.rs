@@ -82,7 +82,8 @@ pub fn save_scan(
     Ok(())
 }
 
-/// Every current result as the user sees it, by registry id and folder name.
+/// Every current result as the user sees it, by registry id and folder name. One
+/// that can't be read is left out, as if the skill wasn't scanned.
 pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), SkillScan>> {
     let mut statement = conn.prepare(&format!(
         "SELECT skill.registry_id, skill.folder_name, scan.findings, scan.unscanned_files
@@ -101,16 +102,17 @@ pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), Skil
             },
         )?
         .collect::<Result<Vec<_>, _>>()?;
-    rows.into_iter()
-        .map(|(key, findings, unscanned_files)| {
-            let saved: Vec<Finding> = serde_json::from_str(&findings)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, findings, unscanned_files)| {
+            let saved: Vec<Finding> = serde_json::from_str(&findings).ok()?;
             let mut findings: Vec<_> = saved.iter().map(Finding::shown).collect();
             findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity));
             let scan = SkillScan::Done {
                 findings,
-                unscanned_files: serde_json::from_str(&unscanned_files)?,
+                unscanned_files: serde_json::from_str(&unscanned_files).ok()?,
             };
-            Ok((key, scan))
+            Some((key, scan))
         })
-        .collect()
+        .collect())
 }
