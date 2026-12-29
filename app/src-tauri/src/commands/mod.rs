@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use tauri::menu::{CheckMenuItemBuilder, Menu, MenuItemBuilder, PredefinedMenuItem};
 use tauri::{AppHandle, LogicalPosition, Manager, State, Window};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -137,6 +138,33 @@ pub async fn download_app_update(update: State<'_, Arc<AppUpdate>>) -> AppResult
 #[tauri::command]
 pub async fn restart_for_app_update(update: State<'_, Arc<AppUpdate>>) -> AppResult<()> {
     run_update(&update, |update| update.restart()).await
+}
+
+fn autostart_error(error: tauri_plugin_autostart::Error) -> AppError {
+    AppError::failed(error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_start_at_login(app: AppHandle) -> AppResult<bool> {
+    app.autolaunch().is_enabled().map_err(autostart_error)
+}
+
+/// Add or remove the login item. A development build refuses, because the item
+/// belongs to the installed app.
+#[tauri::command]
+pub async fn set_start_at_login(app: AppHandle, enabled: bool) -> AppResult<()> {
+    if cfg!(debug_assertions) {
+        return Err(AppError::failed(
+            "Only the installed app can start at login.",
+        ));
+    }
+    let login_item = app.autolaunch();
+    if enabled {
+        login_item.enable()
+    } else {
+        login_item.disable()
+    }
+    .map_err(autostart_error)
 }
 
 #[tauri::command]

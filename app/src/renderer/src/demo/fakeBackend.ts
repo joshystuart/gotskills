@@ -208,6 +208,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   let appearance = { ...seed.appearance }
   let appUpdate: AppUpdateState = seed.appUpdate
   let autoDownload = true
+  let startAtLogin = false
   let syncConcurrency = 4
   let scanSkills = true
   const scannedVersions = new Set<string>()
@@ -859,6 +860,10 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
         lastCheck: { at: now(), result: 'up-to-date' },
       })
     },
+    getStartAtLogin: async () => startAtLogin,
+    setStartAtLogin: async (enabled) => {
+      startAtLogin = enabled
+    },
     getAutoDownloadAppUpdates: async () => autoDownload,
     setAutoDownloadAppUpdates: async (enabled) => {
       autoDownload = enabled
@@ -901,5 +906,6 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     onSyncStatus: (cb) => listen(statusListeners, cb),
     onCatalogueUpdated: (cb) => listen(catalogueListeners, cb),
     onAutoUpdateResult: (cb) => listen(autoUpdateListeners, cb),
+    onShowUpdates: () => () => undefined,
   }
 }

@@ -55,6 +55,11 @@ _Screenshots use example catalogue data._
   skills and lets you update them all in one run. Turn on Auto Update for a
   registry to update its installed skills after successful syncs. It's off by
   default, and results and failures are shown in the catalogue.
+- **Stays in the menu bar.** Closing the window leaves Got Skills running in the
+  menu bar, where it keeps syncing your registries. It notifies you when an
+  installed skill or the app itself has an update; click the notification to see
+  it. Turn on Start at login in Settings to have it there after a restart, and
+  quit from the menu bar icon.
 - **Read skills before installing.** Open a skill's detail panel to browse its
   files, preview Markdown, switch to raw text, and read supporting scripts.
   Install, update, repair, or remove skills for individual destination folders.

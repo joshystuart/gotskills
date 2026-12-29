@@ -508,6 +508,12 @@ export interface RegistryMenuApi {
   showRegistryMenu(req: RegistryMenuRequest): Promise<RegistryMenuAction | null>
 }
 
+export interface GeneralSettingsApi {
+  /** Whether the app starts in the menu bar when the user logs in; off by default. */
+  getStartAtLogin(): Promise<boolean>
+  setStartAtLogin(enabled: boolean): Promise<void>
+}
+
 export interface SyncSettingsApi {
   getSyncConcurrency(): Promise<number>
   setSyncConcurrency(concurrency: number): Promise<void>
@@ -534,20 +540,23 @@ export interface RendererApi
     AppUpdateApi,
     AppearanceApi,
     RegistryMenuApi,
+    GeneralSettingsApi,
     SyncSettingsApi,
     SecuritySettingsApi {
   onAppUpdateState(cb: (state: AppUpdateState) => void): Unsubscribe
   onSyncStatus(cb: (status: SyncStatus) => void): Unsubscribe
   onCatalogueUpdated(cb: () => void): Unsubscribe
   onAutoUpdateResult(cb: (result: AutoUpdateResult) => void): Unsubscribe
+  /** The user clicked a notification about skill updates. */
+  onShowUpdates(cb: () => void): Unsubscribe
 }
 
 /**
  * Tauri command contract. Each IpcRequest key maps to the snake_case Rust command of the
  * same name (getCatalogue -> get_catalogue) invoked from api.ts. A single object argument is
  * sent as `{ request }`; scalar arguments are sent by name: `{ id }` for removeRegistry and
- * syncRegistry, `{ enabled }` for setAutoDownloadAppUpdates and setScanSkills, `{ address }` for
- * addTrustedInstaller and removeTrustedInstaller, `{ theme }` for setTheme and `{ fontSize }` for
+ * syncRegistry, `{ enabled }` for setAutoDownloadAppUpdates, setScanSkills and setStartAtLogin,
+ * `{ address }` for addTrustedInstaller and removeTrustedInstaller, `{ theme }` for setTheme and `{ fontSize }` for
  * setFontSize. Commands without arguments take none. `reconcile` sends
  * `{ request }` with a null request when omitted. Events use the IpcEvent values as event names.
  * Failures reject with `{ kind, message, ...camelCase fields }`; kind
@@ -562,6 +571,8 @@ export const IpcRequest = {
   setAutoDownloadAppUpdates: 'appUpdate:setAutoDownload',
   downloadAppUpdate: 'appUpdate:download',
   restartForAppUpdate: 'appUpdate:restart',
+  getStartAtLogin: 'settings:getStartAtLogin',
+  setStartAtLogin: 'settings:setStartAtLogin',
   getSyncConcurrency: 'settings:getSyncConcurrency',
   setSyncConcurrency: 'settings:setSyncConcurrency',
   getScanSkills: 'settings:getScanSkills',
@@ -597,6 +608,7 @@ export const IpcEvent = {
   syncStatus: 'sync:status',
   catalogueUpdated: 'catalogue:updated',
   autoUpdateResult: 'catalogue:autoUpdateResult',
+  showUpdates: 'view:showUpdates',
 } as const
 
 /** Build the composite Skill id used in catalogue rows and install results. */

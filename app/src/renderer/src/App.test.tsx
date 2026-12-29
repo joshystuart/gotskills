@@ -161,6 +161,8 @@ function fakeApi(
     getAppearance: vi.fn().mockResolvedValue({ theme: 'dark', fontSize: 'default' }),
     setTheme: vi.fn().mockResolvedValue(undefined),
     setFontSize: vi.fn().mockResolvedValue(undefined),
+    getStartAtLogin: vi.fn().mockResolvedValue(false),
+    setStartAtLogin: vi.fn().mockResolvedValue(undefined),
     getSyncConcurrency: vi.fn().mockResolvedValue(4),
     setSyncConcurrency: vi.fn().mockResolvedValue(undefined),
     getScanSkills: vi.fn().mockResolvedValue(true),
@@ -178,6 +180,7 @@ function fakeApi(
     onSyncStatus: vi.fn().mockReturnValue(() => {}),
     onCatalogueUpdated: vi.fn().mockReturnValue(() => {}),
     onAutoUpdateResult: vi.fn().mockReturnValue(() => {}),
+    onShowUpdates: vi.fn().mockReturnValue(() => {}),
     ...overrides,
   } as RendererApi
 }
@@ -189,6 +192,41 @@ function viewButton(name: 'Catalogue' | 'Installed' | 'Updates'): HTMLElement {
 }
 
 describe('App shell', () => {
+  it('clicking an update notification shows every update, whatever was on screen', async () => {
+    const skills = [
+      skill({
+        id: 'alpha',
+        name: 'Alpha',
+        description: 'First skill',
+        perTarget: [{ target: '~/.claude/skills', state: 'update-available' }],
+      }),
+      skill({
+        id: 'beta',
+        name: 'Beta',
+        description: 'Second skill',
+        perTarget: [{ target: '~/.claude/skills', state: 'installed' }],
+      }),
+    ]
+    let showUpdates = (): void => {}
+    const api = fakeApi(syncStatus(), skills, {
+      onShowUpdates: vi.fn((cb) => {
+        showUpdates = cb
+        return () => {}
+      }),
+    })
+    render(<App api={api} />)
+    fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'beta' } })
+    await waitFor(() => expect(screen.queryByText('Alpha')).not.toBeInTheDocument())
+    fireEvent.keyDown(window, { key: ',', metaKey: true })
+    expect(screen.queryByRole('region', { name: 'Catalogue' })).not.toBeInTheDocument()
+
+    act(() => showUpdates())
+
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument()
+    expect(viewButton('Updates')).toHaveAttribute('aria-current')
+  })
+
   it('renders the wordmark and the catalogue with no skill detail panel before a selection', async () => {
     const skills = [skill({ id: 'alpha', name: 'Alpha', description: 'First skill' })]
     render(<App api={fakeApi(syncStatus(), skills)} />)
@@ -5086,6 +5124,34 @@ describe('Settings App Update errors', () => {
     expect(
       await screen.findByRole('switch', { name: 'Download app updates automatically' })
     ).toHaveAttribute('aria-checked', 'false')
+  })
+})
+
+describe('Start at login', () => {
+  it('is off until it is turned on in Settings', async () => {
+    const api = fakeApi(syncStatus())
+    render(<App api={api} />)
+    await openSettings()
+    const toggle = await screen.findByRole('switch', { name: 'Start at login' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+    expect(api.setStartAtLogin).toHaveBeenCalledWith(true)
+  })
+
+  it('stays as it was and says why when it cannot be changed', async () => {
+    const api = fakeApi(syncStatus(), [], {
+      setStartAtLogin: vi.fn().mockRejectedValue(new Error('No permission')),
+    })
+    render(<App api={api} />)
+    await openSettings()
+    const toggle = await screen.findByRole('switch', { name: 'Start at login' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    fireEvent.click(toggle)
+    const section = screen.getByRole('region', { name: 'General settings' })
+    expect(await within(section).findByRole('alert')).toHaveTextContent('No permission')
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
   })
 })
 

@@ -10,11 +10,13 @@ pub mod error;
 pub mod external_links;
 pub mod installer;
 pub mod mirror;
+pub mod notifier;
 pub mod registries;
 pub mod registry_url;
 pub mod short_sha;
 pub mod skill_scan;
 pub mod telemetry;
+pub mod tray;
 pub mod types;
 pub mod update_source;
 
@@ -33,6 +35,8 @@ use crate::backend::{Backend, BackendEvents, BackendOptions, SYNC_INTERVAL};
 use crate::commands::{apply_theme, set_window_background, MenuSelection, MAIN_WINDOW};
 use crate::external_links::{navigation, Navigation};
 use crate::mirror::git::is_git_available;
+use crate::notifier::Notifier;
+use crate::tray::{hide_main_window, started_in_background, BACKGROUND_ARG};
 use crate::types::{events, AutoUpdateResult, SyncStatus};
 use crate::update_source::TauriUpdateSource;
 
@@ -86,10 +90,20 @@ fn spawn_every(interval: Duration, work: impl Fn() + Send + 'static) {
     });
 }
 
-fn start_background_work(backend: &Arc<Backend>, update: &Arc<AppUpdate>) {
+fn sync_and_notify(backend: &Backend, notifier: &Notifier) {
+    let _ = backend.sync_now();
+    notifier.skill_updates(backend);
+}
+
+fn start_background_work(
+    backend: &Arc<Backend>,
+    update: &Arc<AppUpdate>,
+    notifier: &Arc<Notifier>,
+) {
     let sync_backend = Arc::clone(backend);
+    let sync_notifier = Arc::clone(notifier);
     spawn_every(SYNC_INTERVAL, move || {
-        let _ = sync_backend.sync_now();
+        sync_and_notify(&sync_backend, &sync_notifier)
     });
     let check_update = Arc::clone(update);
     std::thread::spawn({
@@ -122,6 +136,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let version = app.package_info().version.to_string();
     let backend = Arc::new(Backend::open(BackendOptions::real(&version, events))?);
 
+    let notifier = Arc::new(Notifier::new(handle.clone())?);
+
     let update = AppUpdate::new(AppUpdateOptions {
         source: Arc::new(TauriUpdateSource::new(handle.clone())),
         packaged: !cfg!(debug_assertions),
@@ -142,8 +158,11 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         },
         on_state: {
             let handle = handle.clone();
+            let backend = Arc::clone(&backend);
+            let notifier = Arc::clone(&notifier);
             Box::new(move |state| {
                 let _ = handle.emit(events::APP_UPDATE_STATE, state);
+                notifier.app_update(state, || backend.get_auto_download_app_updates());
             })
         },
         log: Box::new(|error| eprintln!("App Update: {error}")),
@@ -154,9 +173,14 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = update_slot.set(Arc::clone(&update));
 
     apply_theme(&handle, backend.get_appearance().theme);
-    start_background_work(&backend, &update);
+    tray::build(app)?;
+    if started_in_background() {
+        hide_main_window(&handle);
+    }
+    start_background_work(&backend, &update, &notifier);
     app.manage(backend);
     app.manage(update);
+    app.manage(notifier);
     Ok(())
 }
 
@@ -165,12 +189,33 @@ fn on_page_load_finished(window: &Window) {
     let Some(backend) = app.try_state::<Arc<Backend>>() else {
         return;
     };
+    let Some(notifier) = app.try_state::<Arc<Notifier>>() else {
+        return;
+    };
     let backend = Arc::clone(backend.inner());
-    let _ = window.show();
+    let notifier = Arc::clone(notifier.inner());
+    if !started_in_background() {
+        let _ = window.show();
+    }
     tauri::async_runtime::spawn_blocking(move || {
         backend.announce_status();
-        let _ = backend.sync_now();
+        sync_and_notify(&backend, &notifier);
     });
+}
+
+/// Hide the window. The updates it listed count as seen, so the next sync only
+/// announces newer ones.
+fn close_to_tray(app: &AppHandle) {
+    hide_main_window(app);
+    let (Some(backend), Some(notifier)) = (
+        app.try_state::<Arc<Backend>>(),
+        app.try_state::<Arc<Notifier>>(),
+    ) else {
+        return;
+    };
+    let backend = Arc::clone(backend.inner());
+    let notifier = Arc::clone(notifier.inner());
+    tauri::async_runtime::spawn_blocking(move || notifier.mark_skill_updates_seen(&backend));
 }
 
 fn on_window_event(window: &Window, event: &WindowEvent) {
@@ -182,10 +227,9 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
                 set_window_background(app, dark);
             }
         }
-        #[cfg(target_os = "macos")]
         WindowEvent::CloseRequested { api, .. } if window.label() == MAIN_WINDOW => {
             api.prevent_close();
-            let _ = window.hide();
+            close_to_tray(window.app_handle());
         }
         _ => {}
     }
@@ -199,12 +243,7 @@ fn on_run_event(app: &AppHandle, event: RunEvent) {
             }
         }
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } => {
-            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }
+        RunEvent::Reopen { .. } => tray::show_main_window(app),
         _ => {}
     }
 }
@@ -212,7 +251,13 @@ fn on_run_event(app: &AppHandle, event: RunEvent) {
 /// Start the Tauri application.
 pub fn run() {
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(BACKGROUND_ARG)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
@@ -239,6 +284,8 @@ pub fn run() {
             commands::set_auto_download_app_updates,
             commands::download_app_update,
             commands::restart_for_app_update,
+            commands::get_start_at_login,
+            commands::set_start_at_login,
             commands::get_sync_concurrency,
             commands::set_sync_concurrency,
             commands::get_scan_skills,

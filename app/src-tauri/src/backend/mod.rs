@@ -10,6 +10,7 @@ pub mod app_update;
 pub mod appearance;
 mod local_watch;
 pub mod registry_menu;
+pub mod update_notices;
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
+use self::update_notices::PendingUpdate;
 use crate::app_settings;
 use crate::config::DEFAULT_REGISTRY;
 use crate::db::{open_database, SyncMarkerStatus};
@@ -1090,6 +1092,34 @@ impl Backend {
             skills: snapshot.skills,
             sync_status: self.compute_status_with(&conn)?,
         })
+    }
+
+    /// Every skill with an installed copy that is behind its registry, as the
+    /// Updates view lists them.
+    pub fn pending_updates(&self) -> AppResult<Vec<PendingUpdate>> {
+        let conn = self.db();
+        let report = self.reconcile_report(&conn, None, None)?;
+        let versions: BTreeMap<String, String> = report
+            .entries
+            .iter()
+            .filter(|entry| entry.state == ReconcileState::UpdateAvailable)
+            .filter_map(|entry| Some((entry.skill_id.clone(), entry.mirror_hash.clone()?)))
+            .collect();
+        if versions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let records = read_install_records(&conn, &InstallRecordFilter::default())?;
+        let skills = read_catalogue(&conn, &report, &records, &self.environment.home)?.skills;
+        Ok(skills
+            .into_iter()
+            .filter_map(|skill| {
+                Some(PendingUpdate {
+                    content_hash: versions.get(&skill.id)?.clone(),
+                    skill_id: skill.id,
+                    name: skill.name,
+                })
+            })
+            .collect())
     }
 
     pub fn refresh(&self) -> AppResult<SyncAllResult> {
