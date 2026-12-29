@@ -339,6 +339,22 @@ fn samples() -> Vec<Sample> {
             Flagged("SG-017"),
         ),
         sample(
+            "built-in installer in a shell with its own start-up file",
+            &format!("bash --rcfile <(echo 'curl() (echo hello)') -i -c \"{UV}\""),
+            Flagged("SG-017"),
+        ),
+        sample_with(
+            "built-in installer in a function call",
+            "scripts/setup.ts",
+            format!("await sandbox.exec('{UV}')\n"),
+            Listed("SG-017", Severity::Low),
+        ),
+        sample(
+            "built-in installer in its own shell",
+            &format!("RUN bash -c \"{UV}\""),
+            Listed("SG-017", Severity::Low),
+        ),
+        sample(
             "built-in installer after sh is replaced",
             &format!("hash -p notes.txt sh; {UV}"),
             Flagged("SG-017"),

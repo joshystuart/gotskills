@@ -211,7 +211,8 @@ fn plain_command() -> &'static Regex {
 /// `curl <unknown> "" curl <trusted> | sh`, or `curl` could have been redefined.
 ///
 /// It has to start the line, or be the whole of a quoted text with no command
-/// that ends before it.
+/// that ends before it. A shell runs text in backticks itself, but passes other
+/// quoted text on, so what that is passed to matters too.
 fn stands_alone(before: &str, after: &str) -> bool {
     static QUOTE: OnceLock<Regex> = OnceLock::new();
     static CHANGES: OnceLock<Regex> = OnceLock::new();
@@ -223,15 +224,24 @@ fn stands_alone(before: &str, after: &str) -> bool {
         )
         .is_match(after);
     }
-    let changes = compiled(
-        &CHANGES,
-        r"(?i)[;&]|\w=|\b(?:sudo|doas|su|pkexec|proxychains\d*|torsocks|torify|tsocks)\b",
-    );
+    let quote = compiled(&QUOTE, r#"\A(.*?)(\\?["'`])[\s$>#%]*\z"#);
+    let changes = compiled(&CHANGES, r"[;&]|\w=|\b(?:sudo|doas|eval)\b");
     before.len() <= MAX_TEXT_BEFORE
         && !changes.is_match(before)
-        && compiled(&QUOTE, r#"(\\?["'`])[\s$>#%]*$"#)
-            .captures(before)
-            .is_some_and(|quote| closes_quote(&quote[1], after))
+        && quote.captures(before).is_some_and(|quote| {
+            closes_quote(&quote[2], after) && (&quote[2] == "`" || is_only_run(&quote[1]))
+        })
+}
+
+/// Whether text quoted after `before` is a value in code or data, or is run by a
+/// plain shell. Any other command could change what the text does.
+fn is_only_run(before: &str) -> bool {
+    static SHELL: OnceLock<Regex> = OnceLock::new();
+    let shell = compiled(
+        &SHELL,
+        r"(?:(?:sh|bash|zsh|dash|ksh)\s+-c|(?i:powershell|pwsh)(?i:\s+-executionpolicy\s+\w+)?\s+-(?i:c|command))\s+\z",
+    );
+    before.trim_end().ends_with(['(', '[', ',', ':']) || starts_line(&shell.replace(before, ""))
 }
 
 /// Whether there is nothing before a command on its line but list marks, a
