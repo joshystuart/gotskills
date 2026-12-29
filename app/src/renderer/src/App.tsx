@@ -10,6 +10,7 @@ import {
   type RegistryMenuAction,
   type RegistryRecord,
   type RendererApi,
+  type SkillFinding,
   type SkillSummary,
   type SupportedAgent,
   type SyncStatus,
@@ -52,6 +53,7 @@ import {
   searchSkills,
   skillsInView,
   targetLabel,
+  targetsInStates,
   viewLabel,
   type CatalogueView,
   type RegistryFilter,
@@ -81,6 +83,8 @@ interface OpenReview {
   skillId: string
   /** The targets to update; every one that is behind when absent. */
   targets?: InstallTargetId[]
+  /** The findings to accept, as they were when the review opened. */
+  findings: SkillFinding[]
   /** True when the user was already asked, and the findings have changed since. */
   findingsChanged: boolean
 }
@@ -103,15 +107,15 @@ export function App({ api }: AppProps): JSX.Element {
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [skills, setSkills] = useState<SkillSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  /** Kept live, so that an action that finishes late sees which Skill is open by then. */
-  const selectedIdRef = useRef(selectedId)
-  selectedIdRef.current = selectedId
   const [view, setView] = useState<CatalogueView>('all')
   const [registryFilter, setRegistryFilter] = useState<RegistryFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [selection, setSelection] = useState<CatalogueSelection>(EMPTY_SELECTION)
   const [refreshing, setRefreshing] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /** The Skill whose panel is on screen, kept live for an action that finishes late. */
+  const openSkillIdRef = useRef<string | null>(null)
+  openSkillIdRef.current = settingsOpen ? null : selectedId
   const [searchFocusRequest, setSearchFocusRequest] = useState(0)
   const [registries, setRegistries] = useState<RegistryRecord[]>([])
   const [addSource, setAddSource] = useState<AddRegistrySource | null>(null)
@@ -747,15 +751,22 @@ export function App({ api }: AppProps): JSX.Element {
     else void runAction(request)
   }
 
-  /** Show the user what they are asked to accept or replace: an update in its review. */
-  function ask(
-    { action, skill, targets: actionTargets, findings }: SkillActionRequest,
-    findingsChanged: boolean
-  ): void {
-    if (action === 'update') {
-      setReview({ skillId: skill.id, targets: actionTargets, findingsChanged })
+  /**
+   * Show the user what they are asked to accept or replace: an update in its review, unless they
+   * have left the Skill or it isn't behind any more, and anything else in a dialog.
+   */
+  function ask(request: SkillActionRequest, findingsChanged: boolean): void {
+    const { action, skill, targets: actionTargets, findings } = request
+    const behind = targetsInStates(skill, actionTargets, ['update-available'])
+    if (action === 'update' && behind.length > 0 && openSkillIdRef.current === skill.id) {
+      setReview((open) => ({
+        skillId: skill.id,
+        targets: actionTargets,
+        findings,
+        findingsChanged: findingsChanged || open !== null,
+      }))
     } else {
-      setPendingAction({ action, skill, targets: actionTargets, findings, findingsChanged })
+      setPendingAction({ ...request, findingsChanged })
     }
   }
 
@@ -768,7 +779,7 @@ export function App({ api }: AppProps): JSX.Element {
   }
 
   async function onConfirmReview(
-    confirmed: SkillActionRequest<'update'>,
+    confirmed: SkillActionRequest,
     trustAddresses: string[]
   ): Promise<void> {
     setReview(null)
@@ -820,7 +831,7 @@ export function App({ api }: AppProps): JSX.Element {
       const outcome = mayBeFlagged ? await askAgain(request, answer !== undefined) : 'same'
       if (outcome === 'none-left' && !accepted) {
         setInstallError(
-          'The findings changed while you were deciding, and none are left to accept. Nothing was saved or installed.'
+          `The findings of “${skill.name}” changed while you were deciding, and none are left to accept. Nothing was saved or installed.`
         )
       } else if (outcome !== 'asked') {
         setInstallError(errorMessage(err))
@@ -844,7 +855,6 @@ export function App({ api }: AppProps): JSX.Element {
     const findings = findingsToAccept(skill.scan)
     if (findings.length === 0) return 'none-left'
     if (sameFindings(findings, request.findings)) return 'same'
-    if (request.action === 'update' && selectedIdRef.current !== skill.id) return 'same'
     ask({ ...request, skill, findings }, wasAsked)
     return 'asked'
   }
@@ -929,6 +939,18 @@ export function App({ api }: AppProps): JSX.Element {
       ? updateTargets.filter((target) => review.targets?.includes(target) ?? true)
       : []
   const reviewing = reviewTargets.length > 0
+
+  useEffect(() => {
+    if (review && !reviewing) setReview(null)
+  }, [review, reviewing])
+
+  useEffect(() => {
+    if (settingsOpen || !review || !selected) return
+    const findings = findingsToAccept(selected.scan)
+    if (!sameFindings(findings, review.findings)) {
+      setReview({ ...review, findings, findingsChanged: true })
+    }
+  }, [settingsOpen])
 
   return (
     <div className="app">
@@ -1072,16 +1094,23 @@ export function App({ api }: AppProps): JSX.Element {
             ))}
             {selected && review && reviewing ? (
               <UpdateReview
+                key={review.findings.map((finding) => finding.fingerprint).join()}
                 api={api}
                 skill={selected}
                 targets={targets}
                 updateTargets={reviewTargets}
                 staleBlocked={staleBlocked}
                 updateDisabled={repairDisabled}
+                findings={review.findings}
                 findingsChanged={review.findingsChanged}
-                onUpdate={(reviewed, findings, trustAddresses) =>
+                onUpdate={(reviewed, trustAddresses) =>
                   void onConfirmReview(
-                    { action: 'update', skill: selected, targets: reviewed, findings },
+                    {
+                      action: 'update',
+                      skill: selected,
+                      targets: reviewed,
+                      findings: review.findings,
+                    },
                     trustAddresses
                   )
                 }
@@ -1117,7 +1146,12 @@ export function App({ api }: AppProps): JSX.Element {
                     onInstall: (chosen) => startAction('install', chosen),
                     onUpdate: (chosen) => startAction('update', chosen),
                     onReplace: (chosen) => startAction('replace', chosen),
-                    onReview: () => setReview({ skillId: selected.id, findingsChanged: false }),
+                    onReview: () =>
+                      setReview({
+                        skillId: selected.id,
+                        findings: findingsToAccept(selected.scan),
+                        findingsChanged: false,
+                      }),
                   }}
                   repairRemove={{
                     repairTargets,

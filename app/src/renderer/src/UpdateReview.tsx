@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useId, useState, type JSX } from 'react'
 import type {
   ChangedFile,
   InstallComparison,
@@ -10,7 +10,6 @@ import type {
   SkillSummary,
 } from '../../shared/ipc'
 import { targetLabel } from './cataloguePresentation'
-import { findingsToAccept } from './findings'
 import { FindingsNotice, FindingsToAccept } from './FindingsToAccept'
 import { SideBySideDiff } from './SideBySideDiff'
 import { isMarkdownPath } from './SkillFilesSection'
@@ -25,10 +24,14 @@ interface UpdateReviewProps {
   /** True until the user accepts installing from a stale Registry Snapshot. */
   staleBlocked: boolean
   updateDisabled: boolean
+  /**
+   * The findings to accept, as they were when the user was asked. One that arrives later isn't
+   * among them, so the backend still holds the Skill back.
+   */
+  findings: SkillFinding[]
   /** True when the user was already asked, and the findings have changed since. */
   findingsChanged: boolean
-  /** Updates `targets`, accepting `findings`, the ones this review showed. */
-  onUpdate: (targets: InstallTargetId[], findings: SkillFinding[], trustAddresses: string[]) => void
+  onUpdate: (targets: InstallTargetId[], trustAddresses: string[]) => void
   onClose: () => void
 }
 
@@ -176,10 +179,7 @@ function InstallChanges({
   )
 }
 
-/**
- * Shows what updating a Skill changes before the user updates it, below the findings that hold it
- * back. Those stay as they were when the review opened, so one that arrives later isn't accepted.
- */
+/** Shows what updating a Skill changes, and the findings that hold it back, before the update. */
 export function UpdateReview({
   api,
   skill,
@@ -187,6 +187,7 @@ export function UpdateReview({
   updateTargets,
   staleBlocked,
   updateDisabled,
+  findings,
   findingsChanged,
   onUpdate,
   onClose,
@@ -196,7 +197,7 @@ export function UpdateReview({
   const [comparison, setComparison] = useState<Comparison>({ kind: 'loading' })
   const [shown, setShown] = useState(0)
   const [sideBySide, setSideBySide] = useState(false)
-  const [findings] = useState(() => findingsToAccept(skill.scan))
+  const noticeId = useId()
   const [trusted, setTrusted] = useState<string[]>([])
 
   useEffect(() => {
@@ -225,7 +226,13 @@ export function UpdateReview({
   return (
     <section className="pane review" aria-label="Review changes">
       <header className="review-head">
-        <button type="button" className="secondary" autoFocus onClick={onClose}>
+        <button
+          type="button"
+          className="secondary"
+          aria-describedby={findings.length > 0 ? noticeId : undefined}
+          autoFocus
+          onClick={onClose}
+        >
           Back
         </button>
         <h1 className="review-title">{skill.name}</h1>
@@ -247,7 +254,7 @@ export function UpdateReview({
           type="button"
           className="primary"
           disabled={updateDisabled || !install}
-          onClick={() => onUpdate(install.targets, findings, trusted)}
+          onClick={() => onUpdate(install.targets, trusted)}
         >
           {installs.length > 1 ? `${updateLabel} ${labelsOf(install.targets)}` : updateLabel}
         </button>
@@ -259,7 +266,7 @@ export function UpdateReview({
       ) : null}
       {findings.length > 0 ? (
         <section className="review-findings" aria-label="Security findings" tabIndex={0}>
-          <div className="review-findings-notice" role={findingsChanged ? 'alert' : undefined}>
+          <div id={noticeId} className="review-findings-notice">
             <FindingsNotice skill={skill} changed={findingsChanged} />
           </div>
           <FindingsToAccept findings={findings} trusted={trusted} onTrustedChange={setTrusted} />

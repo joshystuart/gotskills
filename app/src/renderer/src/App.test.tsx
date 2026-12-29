@@ -6910,9 +6910,28 @@ describe('Flagged skills', () => {
     nowShows(api, flagged('not-installed', []))
     await press(screen.getByRole('alertdialog'), 'Accept and install')
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(within(panel).getByRole('alert')).toHaveTextContent('none are left to accept')
+    expect(within(panel).getByRole('alert')).toHaveTextContent(
+      'The findings of “Alpha” changed while you were deciding, and none are left to accept.'
+    )
     expect(api.install).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['pending', { state: 'pending' }],
+    ['switched off', { state: 'off' }],
+  ] as [string, SkillScan][])(
+    'gives the backend’s reason when accepting fails and the scan is %s by then',
+    async (_, scan) => {
+      const { api, panel } = await open(flagged('not-installed'), {
+        acceptFindings: vi.fn().mockRejectedValue(new Error('Refresh and try again.')),
+      })
+      await press(panel, 'Install to all')
+      nowShows(api, { ...flagged('not-installed'), scan })
+      await press(screen.getByRole('alertdialog'), 'Accept and install')
+      expect(within(panel).getByRole('alert')).toHaveTextContent('Refresh and try again.')
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    }
+  )
 
   it('opens the review when the backend refuses an update that looked harmless', async () => {
     const { api, panel } = await open(flagged('update-available', []), {
@@ -6924,6 +6943,9 @@ describe('Flagged skills', () => {
     const review = await openReview('Accept and update')
     expect(listedIn(review)[0]).toHaveTextContent('Uses a private SSH key')
     expect(review).not.toHaveTextContent(CHANGED)
+    expect(within(review).getByRole('button', { name: 'Back' })).toHaveAccessibleDescription(
+      /^A scan found signs of danger in “Alpha”/
+    )
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     vi.mocked(api.repair).mockResolvedValue(installResult())
@@ -7062,7 +7084,9 @@ describe('Flagged skills', () => {
       const again = await openReview('Accept and update')
       expect(listedIn(again)).toHaveLength(1)
       expect(listedIn(again)[0]).toHaveTextContent(container.title)
-      expect(within(again).getByRole('alert')).toHaveTextContent(CHANGED)
+      const back = within(again).getByRole('button', { name: 'Back' })
+      expect(back).toHaveFocus()
+      expect(back).toHaveAccessibleDescription(new RegExp(`^${CHANGED}`))
 
       vi.mocked(api.repair).mockResolvedValue(installResult())
       await press(again, 'Accept and update')
@@ -7071,23 +7095,148 @@ describe('Flagged skills', () => {
     }
   )
 
-  it('does not open the review over another skill the user opened meanwhile', async () => {
+  it('shows the current findings in the review when the trusted one is gone', async () => {
+    const { api, panel } = await open(flagged('update-available', [installer]), {
+      acceptFindings: vi.fn().mockRejectedValueOnce(new Error('Trusting it wouldn’t clear any')),
+      compareInstalls: compareInstalls(),
+    })
+    await press(panel, 'Update')
+    const review = await openReview('Accept and update')
+    fireEvent.click(within(review).getByRole('checkbox'))
+    nowShows(api, flagged('update-available', [{ ...installer, fingerprint: 'other' }]))
+    await press(review, 'Accept and update')
+    const again = await openReview('Accept and update')
+    expect(again).toHaveTextContent(CHANGED)
+    expect(within(again).getByRole('checkbox')).not.toBeChecked()
+    expect(api.repair).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  describe('while an update is still running', () => {
     const beta = skill({ id: 'beta', name: 'Beta', description: 'Second skill' })
-    let refuse = (_: Error): void => {}
-    const { api, panel } = await open(flagged('update-available', []), {
-      repair: vi.fn(() => new Promise<InstallResult>((_, reject) => (refuse = reject))),
-      getCatalogue: vi.fn().mockResolvedValue({
-        skills: [flagged('update-available', []), beta],
-        syncStatus: syncStatus({ registries: [reg()] }),
+
+    async function updating(
+      findings: SkillFinding[]
+    ): Promise<{ api: RendererApi; panel: HTMLElement; refuse: () => Promise<void> }> {
+      let reject = (_: Error): void => {}
+      const { api, panel } = await open(flagged('update-available', findings), {
+        repair: vi.fn(() => new Promise<InstallResult>((_, fail) => (reject = fail))),
+        compareInstalls: compareInstalls(),
+        getCatalogue: vi.fn().mockResolvedValue({
+          skills: [flagged('update-available', findings), beta],
+          syncStatus: syncStatus({ registries: [reg()] }),
+        }),
+      })
+      await press(panel, 'Update')
+      if (findings.length > 0) {
+        await press(await openReview('Accept and update'), 'Accept and update')
+      }
+      expect(api.repair).toHaveBeenCalledOnce()
+      return { api, panel, refuse: () => act(async () => reject(heldBack())) }
+    }
+
+    it.each([
+      ['one finding', [key]],
+      ['no findings', []],
+    ])('replaces the findings of a review opened with %s', async (_, shown) => {
+      const { api, panel, refuse } = await updating(shown)
+      await press(panel, 'Review changes')
+      nowShows(api, flagged('update-available', [container]), beta)
+      await refuse()
+      const review = await openReview('Accept and update')
+      expect(listedIn(review)).toHaveLength(1)
+      expect(listedIn(review)[0]).toHaveTextContent(container.title)
+      expect(review).toHaveTextContent(CHANGED)
+    })
+
+    it('does not carry a trusted address over to findings that replace the ones shown', async () => {
+      const { api, panel, refuse } = await updating([installer])
+      await press(panel, 'Review changes')
+      const trust = within(screen.getByRole('region', { name: 'Review changes' })).getByRole(
+        'checkbox'
+      )
+      fireEvent.click(trust)
+      expect(trust).toBeChecked()
+      nowShows(api, flagged('update-available', [{ ...installer, fingerprint: 'other' }]), beta)
+      await refuse()
+      const review = await openReview('Accept and update')
+      expect(review).toHaveTextContent(CHANGED)
+      expect(within(review).getByRole('checkbox')).not.toBeChecked()
+    })
+
+    it.each([
+      ['opened another skill', () => fireEvent.click(screen.getByText('Beta'))],
+      [
+        'closed the skill',
+        () => screen.getByRole('button', { name: 'Close skill detail' }).click(),
+      ],
+      ['opened Settings', () => screen.getByRole('button', { name: /^Settings/ }).click()],
+    ])('asks in a dialog when the user has %s', async (_, leave) => {
+      const { api, refuse } = await updating([])
+      act(leave)
+      nowShows(api, flagged('update-available'), beta)
+      await refuse()
+      expect(screen.queryByRole('region', { name: 'Review changes' })).not.toBeInTheDocument()
+      const dialog = screen.getByRole('alertdialog', { name: 'Update skill?' })
+      expect(dialog).toHaveTextContent('A scan found signs of danger in “Alpha”')
+      vi.mocked(api.repair).mockResolvedValue(installResult())
+      await press(dialog, 'Accept and update')
+      expect(vi.mocked(api.repair).mock.lastCall?.[0].folderName).toBe('alpha')
+    })
+
+    it('asks in a dialog when the installed copy needs a repair by then', async () => {
+      const { api, refuse } = await updating([key])
+      nowShows(api, flagged('needs-repair', [container]), beta)
+      await refuse()
+      const dialog = screen.getByRole('alertdialog', { name: 'Update skill?' })
+      expect(dialog).toHaveTextContent(CHANGED)
+      expect(listedIn(dialog)[0]).toHaveTextContent(container.title)
+    })
+  })
+
+  it.each([
+    ['another finding arrived', [key, container], 2],
+    ['the finding was cleared', [{ ...key, accepted: true }], 0],
+  ])('checks the findings again after a visit to Settings, when %s', async (_, findings, count) => {
+    let refresh = (): void => {}
+    const { api, panel } = await open(flagged('update-available'), {
+      compareInstalls: compareInstalls(),
+      onCatalogueUpdated: vi.fn((cb: () => void) => {
+        refresh = cb
+        return () => {}
       }),
     })
     await press(panel, 'Update')
-    fireEvent.click(screen.getByText('Beta'))
-    nowShows(api, flagged('update-available'), beta)
-    await act(async () => refuse(heldBack()))
-    expect(screen.queryByRole('region', { name: 'Review changes' })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Beta' })).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('held back')
+    await openReview('Accept and update')
+    act(() => screen.getByRole('button', { name: /^Settings/ }).click())
+    nowShows(api, flagged('update-available', findings))
+    await act(async () => refresh())
+    act(() => viewButton('Catalogue').click())
+    const review = await openReview(count > 0 ? 'Accept and update' : 'Update')
+    if (count > 0) {
+      expect(review).toHaveTextContent(CHANGED)
+      expect(listedIn(review)).toHaveLength(count)
+    } else {
+      expect(within(review).queryByRole('list', { name: 'Findings to accept' })).toBeNull()
+    }
+  })
+
+  it('does not reopen a review that closed because the update was gone', async () => {
+    let refresh = (): void => {}
+    const { api, panel } = await open(flagged('update-available'), {
+      compareInstalls: compareInstalls(),
+      onCatalogueUpdated: vi.fn((cb: () => void) => {
+        refresh = cb
+        return () => {}
+      }),
+    })
+    await press(panel, 'Update')
+    await openReview('Accept and update')
+    for (const state of ['installed', 'update-available'] as const) {
+      nowShows(api, flagged(state))
+      await act(async () => refresh())
+      expect(screen.queryByRole('region', { name: 'Review changes' })).not.toBeInTheDocument()
+    }
   })
 
   it.each([
@@ -7101,6 +7250,7 @@ describe('Flagged skills', () => {
       const { api } = await open(flagged(state))
       const row = screen.getByRole('option', { name: /Alpha/ })
       expect(row).toHaveAccessibleName(expect.stringContaining(spoken))
+      expect(row.querySelector('.installed-targets')).toHaveTextContent(spoken)
       const label = row.querySelector('.installed-attention')
       expect(label).toHaveTextContent(state === 'needs-repair' ? 'Repair' : 'Flagged')
       expect(api.acceptFindings).not.toHaveBeenCalled()

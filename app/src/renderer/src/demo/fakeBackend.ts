@@ -383,7 +383,9 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     await wait(latencyMs)
     const registry = liveRegistry(req.registryId)
     const skill = findSkill(req.registryId, req.folderName)
-    if (!skill) throw new Error('This skill has no findings to accept. Refresh and try again.')
+    if (!skill || !scannedVersions.has(versionKey(registry, skill))) {
+      throw new Error('This skill has no findings to accept. Refresh and try again.')
+    }
     const named = shownFindings(registry, skill).filter((finding) =>
       req.fingerprints.includes(finding.fingerprint)
     )

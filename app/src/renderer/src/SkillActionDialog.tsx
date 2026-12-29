@@ -9,14 +9,11 @@ import { replaceTargetLabel } from './cataloguePresentation'
 import { ConfirmDialog } from './ConfirmDialog'
 import { FindingsNotice, FindingsToAccept } from './FindingsToAccept'
 
-/** What the user can be asked about; `accept` only accepts the findings. */
-type DialogAction = 'install' | 'repair' | 'replace' | 'accept'
+/** What the user asked for; `accept` only accepts the findings. */
+export type SkillAction = 'install' | 'update' | 'repair' | 'replace' | 'accept'
 
-/** What the user asked for. An update that needs an answer opens the review instead of a dialog. */
-export type SkillAction = DialogAction | 'update'
-
-export interface SkillActionRequest<Action extends SkillAction = SkillAction> {
-  action: Action
+export interface SkillActionRequest {
+  action: SkillAction
   skill: SkillSummary
   targets: InstallTargetId[]
   /**
@@ -27,7 +24,7 @@ export interface SkillActionRequest<Action extends SkillAction = SkillAction> {
 }
 
 /** An action that waits for the user's answer. */
-export interface PendingSkillAction extends SkillActionRequest<DialogAction> {
+export interface PendingSkillAction extends SkillActionRequest {
   /** True when the user was already asked, and the findings have changed since. */
   findingsChanged: boolean
 }
@@ -40,8 +37,9 @@ interface SkillActionDialogProps {
   onCancel: () => void
 }
 
-const TITLES: Record<DialogAction, string> = {
+const TITLES: Record<SkillAction, string> = {
   install: 'Install skill?',
+  update: 'Update skill?',
   repair: 'Repair skill?',
   replace: 'Replace skill?',
   accept: 'Accept findings?',
