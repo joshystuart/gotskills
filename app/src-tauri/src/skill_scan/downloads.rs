@@ -282,8 +282,11 @@ fn is_inline_code(before: &str, rest: &str) -> bool {
     static CONTINUES: OnceLock<Regex> = OnceLock::new();
     let words = compiled(&INLINE_CODE, r"`[^`]*`").replace_all(before, "");
     let prose = compiled(&PROSE, r"\A[\w\s.,:?!'‘’“”*#>/()|\-–—]*\z");
-    let program = compiled(&PROGRAM, r"\|\||\?\.|\.\w+\s*\(|\)\s*\(|(?:\)|\w\()\s*\z");
-    let continues = compiled(&CONTINUES, r"\A\.\w|[+{]|\.\w+\s*\(|\)\s*\(|\beval\b");
+    let program = compiled(&PROGRAM, r"\|\||\?[.?]|\.\w+\s*\(|\)\s*\(|(?:\)|\w\()\s*\z");
+    let continues = compiled(
+        &CONTINUES,
+        r#"\A\.\w|\A\s*\[\s*["'`]|[+{]|&&|\.\w+\s*\(|\)\s*\(|\beval\b"#,
+    );
     prose.is_match(&words) && !program.is_match(&words) && !continues.is_match(rest)
 }
 
@@ -380,8 +383,9 @@ fn output_is_kept(before: &str, after: &str) -> bool {
 }
 
 /// The length of the interpreter's arguments, when they are code that only
-/// parses standard input as JSON. The code must be ASCII, because Python reads
-/// some other letters in a name as plain ones.
+/// parses standard input as JSON. Anything that could hide a name from these
+/// checks is refused: letters that Python reads as plain ones, comments, `case`,
+/// and escapes other than for a line break, a tab or a quote.
 fn json_code_len(arguments: &str) -> Option<usize> {
     static CODE: OnceLock<Regex> = OnceLock::new();
     static PARSES: OnceLock<Regex> = OnceLock::new();
@@ -407,7 +411,7 @@ fn json_code_len(arguments: &str) -> Option<usize> {
     let parses = compiled(&PARSES, r"\bjson\.loads?\(\s*sys\.stdin\b").is_match(code);
     let can_run = compiled(
         &CAN_RUN,
-        r"\b(?:exec\w*|eval|compile|open|input|getattr|setattr|delattr|globals|locals|vars|breakpoint|help|from|as)\b|\bfile\s*\(|__",
+        r#"\b(?:exec\w*|eval|compile|open|input|getattr|setattr|delattr|globals|locals|vars|breakpoint|help|from|as|case)\b|\bfile\s*(?:[^\s=]|\z)|__|#|\\(?:[^nt"]|\z)"#,
     )
     .is_match(code);
     let only_known_modules = compiled(&IMPORT, r"\bimport\s+(\w+(?:\s*,\s*\w+)*)")
