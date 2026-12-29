@@ -1,6 +1,7 @@
 //! Downloads that are kept in a file or a variable first, and run by another
 //! command in the same file. None of them can be trusted, because what is run
-//! could be changed in between.
+//! could be changed in between. Based on rule SG-017 of duc99nd/skillguard@0.1.6
+//! (MIT License). See `skillguard/UPSTREAM.md`.
 //!
 //! Files are compared by name alone, so that `curl -o /tmp/x.sh` and `./x.sh`
 //! are the same one. Variables are written `$name` in every language.

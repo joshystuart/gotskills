@@ -41,7 +41,7 @@ use skillguard::matches::MAX_FINDINGS_PER_RULE;
 /// Raise this whenever a rule, a check or the shape of a saved finding changes,
 /// so that every skill is scanned again. Changing the built-in Trusted
 /// Installers doesn't need it.
-pub const SCANNER_VERSION: i64 = 2;
+pub const SCANNER_VERSION: i64 = 3;
 
 /// The most findings kept for one skill. The rest are summed up in one more.
 const MAX_FINDINGS_PER_SKILL: usize = 500;
