@@ -3,7 +3,7 @@ import type { InstallTargetId, InstallTargetStatus } from '../../shared/ipc'
 import type { BulkInstallFailure, InstallItem, InstallWork } from './bulkInstall'
 import type { BulkUninstallFailure, UninstallItem } from './bulkUninstall'
 import type { StaleRegistryDisclosure } from './cataloguePresentation'
-import { HeldBackList, StaleDisclosures } from './StaleDisclosures'
+import { HeldBackList, needsReviewCount, StaleDisclosures } from './StaleDisclosures'
 
 export type SelectionPhase =
   | { kind: 'idle' }
@@ -13,6 +13,7 @@ export type SelectionPhase =
       installed: number
       failures: BulkInstallFailure[]
       heldBack: InstallItem[]
+      needsReview: InstallItem[]
       /** The stale-Registry disclosures captured when the run started. */
       disclosures: StaleRegistryDisclosure[]
       cancelled: boolean
@@ -101,11 +102,15 @@ export function SelectionBar(props: SelectionBarProps): JSX.Element {
         <div className="update-all-summary" role="status" aria-live="polite">
           {phase.cancelled ? <p className="update-all-cancelled">Run cancelled</p> : null}
           <p className="update-all-summary-line">
-            {phase.installed} installed · {phase.failures.length} failed · {phase.heldBack.length}{' '}
-            held back
+            {phase.installed} installed · {phase.failures.length} failed ·{' '}
+            {phase.heldBack.length + phase.needsReview.length} held back
           </p>
           <FailureList failures={phase.failures} />
-          <HeldBackList items={phase.heldBack} disclosures={phase.disclosures} />
+          <HeldBackList
+            items={phase.heldBack}
+            needsReview={phase.needsReview}
+            disclosures={phase.disclosures}
+          />
           <button
             type="button"
             className="secondary-action update-all-dismiss"
@@ -159,6 +164,7 @@ function IdleBar({
       <div className="update-all-idle">
         <span className="update-all-count" role="status" aria-live="polite">
           {count} selected · {work.skipped} skipped
+          {needsReviewCount(work.needsReview.length)}
           {collisions > 0
             ? ` · ${collisions} ${collisions === 1 ? 'target' : 'targets'} skipped as collisions`
             : null}

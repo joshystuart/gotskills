@@ -1,7 +1,7 @@
 import type { JSX } from 'react'
 import type { BulkUpdateFailure } from './bulkUpdate'
 import type { StaleRegistryDisclosure, UpdateItem } from './cataloguePresentation'
-import { HeldBackList, StaleDisclosures } from './StaleDisclosures'
+import { HeldBackList, needsReviewCount, StaleDisclosures } from './StaleDisclosures'
 
 export type UpdateAllPhase =
   | { kind: 'idle' }
@@ -13,12 +13,15 @@ export type UpdateAllPhase =
       updated: number
       failures: BulkUpdateFailure[]
       heldBack: UpdateItem[]
+      needsReview: UpdateItem[]
       cancelled: boolean
     }
 
 interface UpdateAllRegionProps {
-  /** Every Skill currently behind, across all enabled Registries. */
+  /** Every Skill currently behind that isn't flagged, across all enabled Registries. */
   items: UpdateItem[]
+  /** Flagged Skills that are behind, which a run leaves out. */
+  needsReview: UpdateItem[]
   phase: UpdateAllPhase
   /** True while any other operation (refresh, install, a run itself) is busy. */
   disabled: boolean
@@ -43,6 +46,7 @@ interface UpdateAllRegionProps {
  */
 export function UpdateAllRegion({
   items,
+  needsReview,
   phase,
   disabled,
   onRunAll,
@@ -52,7 +56,11 @@ export function UpdateAllRegion({
   acknowledgeStale,
   onAcknowledgeStale,
 }: UpdateAllRegionProps): JSX.Element | null {
-  if (phase.kind === 'idle' && items.length === 0) return null
+  const behind = items.length + needsReview.length
+  if (phase.kind === 'idle' && behind === 0) return null
+
+  const heldBackCount =
+    phase.kind === 'summary' ? phase.heldBack.length + phase.needsReview.length : 0
 
   return (
     <div className="update-all" role="region" aria-label="Update all">
@@ -60,7 +68,8 @@ export function UpdateAllRegion({
         <>
           <div className="update-all-idle">
             <span className="update-all-count">
-              {items.length === 1 ? '1 skill has an update' : `${items.length} skills have updates`}
+              {behind === 1 ? '1 skill has an update' : `${behind} skills have updates`}
+              {needsReviewCount(needsReview.length)}
             </span>
             <StaleDisclosures
               disclosures={disclosures}
@@ -71,7 +80,7 @@ export function UpdateAllRegion({
           <button
             type="button"
             className="primary update-all-run"
-            disabled={disabled}
+            disabled={disabled || items.length === 0}
             onClick={onRunAll}
           >
             Update all ({items.length})
@@ -109,7 +118,7 @@ export function UpdateAllRegion({
           <button
             type="button"
             className="primary update-all-run"
-            disabled={disabled}
+            disabled={disabled || items.length === 0}
             onClick={onRunAll}
           >
             Update all ({items.length})
@@ -123,7 +132,7 @@ export function UpdateAllRegion({
           <p className="update-all-summary-line">
             {phase.updated} updated
             {phase.failures.length > 0 ? ` · ${phase.failures.length} failed` : ''}
-            {phase.heldBack.length > 0 ? ` · ${phase.heldBack.length} held back` : ''}
+            {heldBackCount > 0 ? ` · ${heldBackCount} held back` : ''}
           </p>
           {phase.failures.length > 0 ? (
             <ul className="update-all-failures">
@@ -134,7 +143,11 @@ export function UpdateAllRegion({
               ))}
             </ul>
           ) : null}
-          <HeldBackList items={phase.heldBack} disclosures={disclosures} />
+          <HeldBackList
+            items={phase.heldBack}
+            needsReview={phase.needsReview}
+            disclosures={disclosures}
+          />
           <button
             type="button"
             className="secondary-action update-all-dismiss"

@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useId, useState, type JSX } from 'react'
 import type {
   ChangedFile,
   InstallComparison,
@@ -6,9 +6,11 @@ import type {
   InstallTargetStatus,
   RendererApi,
   SkillFileContent,
+  SkillFinding,
   SkillSummary,
 } from '../../shared/ipc'
 import { targetLabel } from './cataloguePresentation'
+import { FindingsNotice, FindingsToAccept } from './FindingsToAccept'
 import { SideBySideDiff } from './SideBySideDiff'
 import { isMarkdownPath } from './SkillFilesSection'
 import { TrackedDocument } from './TrackedDocument'
@@ -22,7 +24,14 @@ interface UpdateReviewProps {
   /** True until the user accepts installing from a stale Registry Snapshot. */
   staleBlocked: boolean
   updateDisabled: boolean
-  onUpdate: (targets: InstallTargetId[]) => void
+  /**
+   * The findings to accept, as they were when the user was asked. One that arrives later isn't
+   * among them, so the backend still holds the Skill back.
+   */
+  findings: SkillFinding[]
+  /** True when the user was already asked, and the findings have changed since. */
+  findingsChanged: boolean
+  onUpdate: (targets: InstallTargetId[], trustAddresses: string[]) => void
   onClose: () => void
 }
 
@@ -170,7 +179,7 @@ function InstallChanges({
   )
 }
 
-/** Shows what updating a Skill changes before the user updates it. */
+/** Shows what updating a Skill changes, and the findings that hold it back, before the update. */
 export function UpdateReview({
   api,
   skill,
@@ -178,6 +187,8 @@ export function UpdateReview({
   updateTargets,
   staleBlocked,
   updateDisabled,
+  findings,
+  findingsChanged,
   onUpdate,
   onClose,
 }: UpdateReviewProps): JSX.Element {
@@ -186,6 +197,8 @@ export function UpdateReview({
   const [comparison, setComparison] = useState<Comparison>({ kind: 'loading' })
   const [shown, setShown] = useState(0)
   const [sideBySide, setSideBySide] = useState(false)
+  const noticeId = useId()
+  const [trusted, setTrusted] = useState<string[]>([])
 
   useEffect(() => {
     let live = true
@@ -209,10 +222,17 @@ export function UpdateReview({
   const install = installs[shown]
   const labelsOf = (ids: InstallTargetId[]): string =>
     ids.map((id) => targetLabel(targets, id)).join(', ')
+  const updateLabel = findings.length > 0 ? 'Accept and update' : 'Update'
   return (
     <section className="pane review" aria-label="Review changes">
       <header className="review-head">
-        <button type="button" className="secondary" onClick={onClose}>
+        <button
+          type="button"
+          className="secondary"
+          aria-describedby={findings.length > 0 ? noticeId : undefined}
+          autoFocus
+          onClick={onClose}
+        >
           Back
         </button>
         <h1 className="review-title">{skill.name}</h1>
@@ -234,15 +254,23 @@ export function UpdateReview({
           type="button"
           className="primary"
           disabled={updateDisabled || !install}
-          onClick={() => onUpdate(install.targets)}
+          onClick={() => onUpdate(install.targets, trusted)}
         >
-          {installs.length > 1 ? `Update ${labelsOf(install.targets)}` : 'Update'}
+          {installs.length > 1 ? `${updateLabel} ${labelsOf(install.targets)}` : updateLabel}
         </button>
       </header>
       {staleBlocked ? (
         <p className="review-notice" role="note">
           This is a stale snapshot. To update from it, go back and accept that first.
         </p>
+      ) : null}
+      {findings.length > 0 ? (
+        <section className="review-findings" aria-label="Security findings" tabIndex={0}>
+          <div id={noticeId} className="review-findings-notice">
+            <FindingsNotice skill={skill} changed={findingsChanged} />
+          </div>
+          <FindingsToAccept findings={findings} trusted={trusted} onTrustedChange={setTrusted} />
+        </section>
       ) : null}
       {comparison.kind === 'loading' ? (
         <p className="review-message">Comparing versions…</p>

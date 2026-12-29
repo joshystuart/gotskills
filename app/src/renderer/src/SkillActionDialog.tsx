@@ -1,4 +1,4 @@
-import { useId, useState, type JSX } from 'react'
+import { useState, type JSX } from 'react'
 import type {
   InstallTargetId,
   InstallTargetStatus,
@@ -7,13 +7,12 @@ import type {
 } from '../../shared/ipc'
 import { replaceTargetLabel } from './cataloguePresentation'
 import { ConfirmDialog } from './ConfirmDialog'
-import { FindingItem } from './FindingItem'
+import { FindingsNotice, FindingsToAccept } from './FindingsToAccept'
 
 /** What the user asked for; `accept` only accepts the findings. */
 export type SkillAction = 'install' | 'update' | 'repair' | 'replace' | 'accept'
 
-/** An action that waits for the user's answer. */
-export interface PendingSkillAction {
+export interface SkillActionRequest {
   action: SkillAction
   skill: SkillSummary
   targets: InstallTargetId[]
@@ -22,6 +21,12 @@ export interface PendingSkillAction {
    * among them, so the backend still holds the Skill back.
    */
   findings: SkillFinding[]
+}
+
+/** An action that waits for the user's answer. */
+export interface PendingSkillAction extends SkillActionRequest {
+  /** True when the user was already asked, and the findings have changed since. */
+  findingsChanged: boolean
 }
 
 interface SkillActionDialogProps {
@@ -54,49 +59,17 @@ export function SkillActionDialog({
   onCancel,
 }: SkillActionDialogProps): JSX.Element {
   const { action, skill, findings } = pending
-  const id = useId()
   const [trusted, setTrusted] = useState<string[]>([])
-  const toggleTrust = (address: string): void =>
-    setTrusted((current) =>
-      current.includes(address)
-        ? current.filter((other) => other !== address)
-        : [...current, address]
-    )
-  const list = (
-    <ul className="finding-list" aria-label="Findings to accept">
-      {findings.map((finding, index) => {
-        const { address, canTrustAddress } = finding
-        const hintId = `${id}-trust-${index}`
-        return (
-          <FindingItem key={`${finding.fingerprint}-${index}`} finding={finding}>
-            {address && canTrustAddress ? (
-              <div className="finding-trust">
-                <label>
-                  <input
-                    type="checkbox"
-                    aria-describedby={hintId}
-                    checked={trusted.includes(address)}
-                    onChange={() => toggleTrust(address)}
-                  />
-                  Trust this address in every skill
-                </label>
-                <p id={hintId}>
-                  Skills from any registry that run <span className="mono">{address}</span> won’t be
-                  flagged, now or later.
-                </p>
-              </div>
-            ) : null}
-          </FindingItem>
-        )
-      })}
-    </ul>
-  )
   return (
     <ConfirmDialog
       title={TITLES[action]}
       confirmLabel={confirmLabel(pending)}
       confirmDisabled={busy}
-      details={findings.length > 0 ? list : undefined}
+      details={
+        findings.length > 0 ? (
+          <FindingsToAccept findings={findings} trusted={trusted} onTrustedChange={setTrusted} />
+        ) : undefined
+      }
       onConfirm={() => onConfirm(trusted)}
       onCancel={onCancel}
     >
@@ -113,10 +86,7 @@ export function SkillActionDialog({
         </>
       ) : null}
       {findings.length > 0 ? (
-        <p>
-          A scan found signs of danger in “{skill.name}”. Accept them only if you know why they are
-          there.
-        </p>
+        <FindingsNotice skill={skill} changed={pending.findingsChanged} />
       ) : null}
     </ConfirmDialog>
   )

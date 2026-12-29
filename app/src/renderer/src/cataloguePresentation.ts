@@ -9,6 +9,7 @@ import type {
   SyncFailureReason,
   SyncStatus,
 } from '../../shared/ipc'
+import { isFlagged } from './findings'
 
 export type CatalogueView = 'all' | 'installed' | 'updates'
 export type RegistryFilter = 'all' | string
@@ -310,8 +311,19 @@ const ATTENTION_LABELS: [ReconcileState, AttentionLabel][] = [
   ],
 ]
 
+/** A Flagged Skill, which is about the Skill and not about any target. */
+const FLAGGED: RowAttention = {
+  state: 'flagged',
+  label: { tone: 'bad', glyph: '⚑', text: 'Flagged', cellText: 'Flagged' },
+  targets: [],
+  collision: false,
+}
+
+/** The states of an installed copy that matter more than its Skill being flagged. */
+const ABOVE_FLAGGED: RowAttention['state'][] = ['needs-repair', 'removed-from-registry', 'orphaned']
+
 export interface RowAttention {
-  state: ReconcileState
+  state: ReconcileState | 'flagged'
   label: AttentionLabel
   targets: InstallTargetStatus[]
   /** True when the targets hold a skill Got Skills didn't install there (an Installation Collision). */
@@ -332,7 +344,8 @@ function holdsState(skill: SkillSummary, target: InstallTargetId, state: Reconci
   return reported === state
 }
 
-export function rowAttention(
+/** The most pressing thing about a Skill's targets, whether or not it is flagged. */
+export function targetAttention(
   skill: SkillSummary,
   targets: InstallTargetStatus[]
 ): RowAttention | null {
@@ -343,6 +356,16 @@ export function rowAttention(
     }
   }
   return null
+}
+
+/** The most pressing thing about a Skill, which its row shows. */
+export function rowAttention(
+  skill: SkillSummary,
+  targets: InstallTargetStatus[]
+): RowAttention | null {
+  const attention = targetAttention(skill, targets)
+  if (attention && ABOVE_FLAGGED.includes(attention.state)) return attention
+  return isFlagged(skill) ? FLAGGED : attention
 }
 
 export function isInstalledLike(skill: SkillSummary): boolean {
@@ -457,13 +480,15 @@ export interface StaleRegistryDisclosure {
 
 /** The bulk-update work set, partitioned by stale-Registry gating. */
 export interface UpdateWorkSet {
-  /** Every behind Skill, ready and stale-gated, in Catalogue order. */
+  /** Every behind Skill that isn't flagged, ready and stale-gated, in Catalogue order. */
   all: UpdateItem[]
   /** Dispatchable without any acknowledgement. */
   ready: UpdateItem[]
   /** Held back unless the run-level stale acknowledgement is on. */
   staleGated: UpdateItem[]
-  /** One entry per stale Registry contributing Skills, in first-seen order. */
+  /** Behind Flagged Skills, which are only updated one at a time, after a review. */
+  needsReview: UpdateItem[]
+  /** One entry per stale Registry contributing Skills to `all`, in first-seen order. */
   disclosures: StaleRegistryDisclosure[]
 }
 
@@ -495,16 +520,20 @@ export function deriveUpdateItems(skills: SkillSummary[]): UpdateItem[] {
 }
 
 /**
- * The full bulk-update work set: `deriveUpdateItems` partitioned into ready
- * and stale-gated groups, plus the per-Registry disclosure data — label,
- * last-synced time, affected count — for the stale case. A Registry only
- * appears in `disclosures` when it actually contributes behind Skills.
+ * The full bulk-update work set: `deriveUpdateItems` partitioned into ready,
+ * stale-gated and flagged groups, plus the per-Registry disclosure data —
+ * label, last-synced time, affected count — for the stale case. A Registry
+ * only appears in `disclosures` when it actually contributes behind Skills. A
+ * Skill that is both flagged and stale is only in the flagged group, so the
+ * stale acknowledgement doesn't reach it.
  */
 export function deriveUpdateWork(skills: SkillSummary[], status: SyncStatus | null): UpdateWorkSet {
-  const all = deriveUpdateItems(skills)
+  const all = deriveUpdateItems(skills.filter((skill) => !isFlagged(skill)))
+  const needsReview = deriveUpdateItems(skills.filter(isFlagged))
   const ready = all.filter((item) => !item.staleGated)
   const staleGated = all.filter((item) => item.staleGated)
-  return { all, ready, staleGated, disclosures: staleDisclosures(staleGated, skills, status) }
+  const disclosures = staleDisclosures(staleGated, skills, status)
+  return { all, ready, staleGated, needsReview, disclosures }
 }
 
 /**

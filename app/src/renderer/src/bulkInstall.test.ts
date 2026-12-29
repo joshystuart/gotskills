@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { InstallRequest, InstallResult, SkillSummary } from '../../shared/ipc'
+import {
+  FlaggedSkillError,
+  type InstallRequest,
+  type InstallResult,
+  type SkillScan,
+  type SkillSummary,
+} from '../../shared/ipc'
 import { deriveInstallWork, runBulkInstall, type BulkInstallProgress } from './bulkInstall'
 
 const CLAUDE = '~/.claude/skills'
@@ -25,6 +31,23 @@ function skill(
     perTarget,
     ...overrides,
   }
+}
+
+const FLAGGED: SkillScan = {
+  state: 'done',
+  findings: [
+    {
+      fingerprint: 'key',
+      severity: 'high',
+      title: 'Uses a private SSH key',
+      explanation: 'This refers to a private SSH key.',
+      path: 'setup.sh',
+      excerpt: '',
+      canTrustAddress: false,
+      accepted: false,
+    },
+  ],
+  unscannedFiles: [],
 }
 
 const notInstalled = (...targets: string[]): SkillSummary['perTarget'] =>
@@ -165,6 +188,49 @@ describe('deriveInstallWork', () => {
     })
     expect(acked.items.map((i) => i.folderName)).toEqual(['s', 'f'])
     expect(acked.heldBack).toEqual([])
+  })
+})
+
+describe('leaving out flagged skills', () => {
+  const skills = [
+    skill('a', notInstalled(CLAUDE)),
+    skill('flagged', notInstalled(CLAUDE), { scan: FLAGGED }),
+    skill('both', notInstalled(CLAUDE), { scan: FLAGGED, stale: true }),
+    skill('stale', notInstalled(CLAUDE), { stale: true }),
+    skill('collided', [{ target: CLAUDE, state: 'external' }], { scan: FLAGGED }),
+    skill('done', [{ target: CLAUDE, state: 'installed' }], { scan: FLAGGED }),
+  ]
+
+  it.each([false, true])(
+    'never installs them, with the stale acknowledgement %s',
+    (acknowledgeStale) => {
+      const work = deriveInstallWork(skills, [CLAUDE], {
+        acknowledgeStale,
+        replace: true,
+        isInstalledOnly: noneInstalledOnly,
+      })
+      expect(work.items.map((i) => i.folderName)).toEqual(acknowledgeStale ? ['a', 'stale'] : ['a'])
+      expect(work.needsReview.map((i) => i.folderName)).toEqual(['flagged', 'both', 'collided'])
+      expect(work.heldBack.map((i) => i.folderName)).toEqual(acknowledgeStale ? [] : ['stale'])
+      expect(work.disclosures).toMatchObject([{ affected: 1 }])
+      expect(work.skipped).toBe(1)
+    }
+  )
+
+  it('lists one that the backend refuses as needing review, not as failed', async () => {
+    const work = deriveInstallWork(skills, [CLAUDE], {
+      acknowledgeStale: true,
+      isInstalledOnly: noneInstalledOnly,
+    })
+    const install = vi.fn((req: InstallRequest) =>
+      req.folderName === 'a'
+        ? Promise.reject(new FlaggedSkillError('held back', 'r1', 'a'))
+        : Promise.resolve(installResult())
+    )
+    const result = await runBulkInstall({ api: { install }, work, getRevision: () => 'rev1' })
+    expect(install.mock.calls.map(([req]) => req.folderName)).toEqual(['a', 'stale'])
+    expect(result).toMatchObject({ installed: 1, failures: [], heldBack: [] })
+    expect(result.needsReview.map((i) => i.folderName)).toEqual(['flagged', 'both', 'a'])
   })
 })
 
