@@ -8,6 +8,7 @@ use serde_yaml::Value;
 use sha2::{Digest, Sha256};
 
 use super::code_files::holds_program;
+use super::downloads::names_its_address;
 use super::skillguard::document::Document;
 use super::skillguard::matches::{Match, Matches, Rule};
 use super::skillguard::normalize::normalize_for_matching;
@@ -157,7 +158,8 @@ fn is_program(document: &Document) -> bool {
 
 /// One finding for each line that reads secrets. Its fingerprint also covers
 /// every line that uses the network or holds an address, so a new destination
-/// is a new finding.
+/// is a new finding. If one of those gets its address from elsewhere, it covers
+/// the whole file.
 fn script_that_sends_secrets(matches: &mut Matches) {
     let document = matches.document;
     let text = &document.normalized.text;
@@ -191,8 +193,14 @@ fn script_that_sends_secrets(matches: &mut Matches) {
         .filter(|line| network_call().is_match(line) || line.contains("://"))
         .map(str::trim)
         .collect();
-    let destinations = Vec::from_iter(destinations).join("\n");
-    let also_covers = hex_digest(Sha256::new_with_prefix(destinations));
+    let is_settled = destinations.iter().all(|line| names_its_address(line));
+    let also_covers = if is_settled {
+        hex_digest(Sha256::new_with_prefix(
+            Vec::from_iter(destinations).join("\n"),
+        ))
+    } else {
+        document.digest.clone()
+    };
 
     let mut from = 0;
     while let Some(source) = next_source(from) {

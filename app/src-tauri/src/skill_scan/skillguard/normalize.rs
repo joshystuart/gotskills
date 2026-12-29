@@ -251,12 +251,15 @@ pub fn normalize_for_matching(raw: &str) -> NormalizedText {
 }
 
 /// Build the view of `raw` that a shell runs, where lines joined by a `\` have
-/// nothing between them: `cu\` above `rl` is `curl`.
+/// nothing between them: `cu\` above `rl` is `curl`. A comment doesn't go on
+/// after a `\`.
 pub fn normalize_as_shell(raw: &str) -> NormalizedText {
     normalize(raw, "")
 }
 
 fn normalize(raw: &str, line_join: &str) -> NormalizedText {
+    let is_shell = line_join.is_empty();
+    let mut first_on_line = None;
     let mut text = String::with_capacity(raw.len());
     let mut byte_map = Vec::with_capacity(raw.len());
     let mut chars = raw.char_indices();
@@ -271,11 +274,17 @@ fn normalize(raw: &str, line_join: &str) -> NormalizedText {
             '\\' if rest.starts_with("\r\n") => 2,
             _ => 0,
         };
-        if line_break > 0 {
+        let in_comment = is_shell && first_on_line == Some('#');
+        if line_break > 0 && !in_comment {
             chars.nth(line_break - 1);
             text.push_str(line_join);
         } else {
             text.push(fold_confusable_to_ascii(c).unwrap_or(c));
+        }
+        if c == '\n' {
+            first_on_line = None;
+        } else if first_on_line.is_none() && !c.is_whitespace() {
+            first_on_line = Some(c);
         }
         byte_map.resize(text.len(), offset);
     }

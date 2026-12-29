@@ -16,9 +16,7 @@ use matches::Matches;
 /// Run every ported rule except the download rule, which `downloads` replaces.
 pub fn check(matches: &mut Matches) {
     evasion::check(matches);
-    if !matches.document.is_data {
-        unicode::check(matches);
-    }
+    unicode::check(matches);
     permissions::check(matches);
     matches.push_patterns(injection::rules());
     matches.push_patterns(exfiltration::rules());

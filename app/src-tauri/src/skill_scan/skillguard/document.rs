@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use super::normalize::{normalize_for_matching, NormalizedText};
 use crate::mirror::local::{hash_file, hex_digest};
 use crate::mirror::skill_files::is_utf8;
+use crate::skill_scan::code_files::has_command;
 
 /// Larger text files have only their start and end scanned.
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -28,8 +29,8 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "vim",
 ];
 
-/// How images, documents, archives and other data that can start with a line of
-/// readable text begin.
+/// How images and documents begin that can have a first line with no NUL byte in
+/// it. They all have one somewhere.
 const DATA_SIGNATURES: &[&[u8]] = &[
     b"\x89PNG",
     b"\xff\xd8\xff",
@@ -39,26 +40,17 @@ const DATA_SIGNATURES: &[&[u8]] = &[
     b"P4\n",
     b"P5\n",
     b"P6\n",
-    b"II*\0",
-    b"MM\0*",
-    b"8BPS",
-    b"wOFF",
-    b"wOF2",
-    b"OTTO",
-    b"ID3",
-    b"OggS",
-    b"fLaC",
     b"\x1a\x45\xdf\xa3",
+];
+
+/// The same for archives, which can hold readable scripts.
+const ARCHIVE_SIGNATURES: &[&[u8]] = &[
     b"PK\x03\x04",
     b"PK\x05\x06",
     b"\x1f\x8b",
     b"BZh",
-    b"\xfd7zXZ",
     b"\x28\xb5\x2f\xfd",
-    b"7z\xbc\xaf",
-    b"Rar!",
     b"!<arch>\n",
-    b"SQLite format 3\0",
 ];
 
 /// The most text that is searched in one data file.
@@ -278,9 +270,9 @@ fn count_line_breaks(mut reader: impl Read) -> io::Result<usize> {
     }
 }
 
-/// The lines of a data file that hold readable text, or are joined by a `\` to
-/// the line above or below. The others are left empty, so that every line keeps
-/// its number.
+/// The lines of a data file that hold readable text, or are joined to the line
+/// above or below by a `\` or a `|`. The others are left empty, so that every line
+/// keeps its number.
 fn read_readable_lines(path: &Path) -> io::Result<FileText> {
     let mut file = BufReader::new(File::open(path)?);
     let mut read = FileText::default();
@@ -297,7 +289,7 @@ fn read_readable_lines(path: &Path) -> io::Result<FileText> {
             break;
         }
         let ends_line = piece.ends_with(b"\n");
-        let is_joined = piece.trim_ascii_end().ends_with(b"\\");
+        let is_joined = matches!(piece.trim_ascii_end().last(), Some(b'\\' | b'|'));
         if is_readable(&piece) || is_joined || was_joined {
             push_readable(&mut read.bytes, &piece);
         }
@@ -368,21 +360,38 @@ fn push_readable(text: &mut Vec<u8>, line: &[u8]) {
 }
 
 /// Whether a file holds data, such as an image or an archive. Text with a few
-/// stray bytes in it is still text, because a shell runs it all the same.
+/// stray bytes in it is still text, because a shell runs it all the same. So is
+/// anything but an archive that has a command on a line of its own.
 fn is_data(path: &str, bytes: &[u8]) -> bool {
     let is_script = bytes.starts_with(b"#!");
     let is_utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
-    let is_all_text = !bytes.contains(&0) && is_utf8(bytes);
+    let has_nul = bytes.contains(&0);
+    let is_all_text = !has_nul && is_utf8(bytes);
     if is_script || is_utf16 || is_all_text || TEXT_EXTENSIONS.contains(&extension(path).as_str()) {
         return false;
     }
+    let starts_like = |known: &[&[u8]]| known.iter().any(|start| bytes.starts_with(start));
     let first_line = bytes.split(|byte| *byte == b'\n').next();
-    DATA_SIGNATURES
-        .iter()
-        .any(|signature| bytes.starts_with(signature))
+    if first_line.is_some_and(|line| line.contains(&0))
+        || has_nul && starts_like(ARCHIVE_SIGNATURES)
         || is_compiled_python(bytes)
-        || first_line.is_some_and(|line| line.contains(&0))
-        || is_mostly_unreadable(&bytes[..bytes.len().min(SNIFF_BYTES)])
+    {
+        return true;
+    }
+    (has_nul && starts_like(DATA_SIGNATURES)
+        || is_mostly_unreadable(&bytes[..bytes.len().min(SNIFF_BYTES)]))
+        && !has_command(&text_lines(bytes))
+}
+
+/// The lines that are all text. Very short ones turn up by chance in any data.
+fn text_lines(bytes: &[u8]) -> String {
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| line.len() > MIN_READABLE_RUN)
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .filter(|line| line.chars().all(is_text))
+        .flat_map(|line| [line, "\n"])
+        .collect()
 }
 
 fn is_compiled_python(bytes: &[u8]) -> bool {

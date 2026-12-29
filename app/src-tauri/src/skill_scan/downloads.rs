@@ -7,7 +7,6 @@
 //! command can't hide another. Neither can anything found by reading lines as a
 //! shell joins them, or a download that is kept first and run later.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -55,8 +54,8 @@ pub struct Command {
 /// Where a download that was kept in a file or a variable is run.
 pub struct RunsLater {
     pub line_number: usize,
-    /// Every line that runs it.
-    pub lines: String,
+    /// A hash of every line that runs it.
+    pub digest: String,
 }
 
 /// Every command that downloads something and runs it.
@@ -85,27 +84,25 @@ pub fn check(matches: &mut Matches) {
     for command in run_at_once(document, &text, &document.normalized)
         .into_iter()
         .chain(split_over_lines)
-        .chain(kept_downloads(document, shell_text))
     {
-        let is_kept = command.runs_later.is_some();
         let is_known = commands.iter().any(|known| {
             known.span.start < command.span.end
                 && command.span.start < known.span.end
-                && !(is_kept && known.trustable)
+                && (!known.trustable || known.span.start == command.span.start)
         });
         if !is_known {
             commands.push(command);
         }
     }
+    commands.extend(kept_downloads(document, shell_text));
     if commands.is_empty() {
         return;
     }
     if commands.len() >= MAX_COMMANDS {
         matches.push(Match::whole_file(&TOO_MANY));
     }
-    let settings = Settings::new(document);
     for command in commands {
-        matches.push(runs_download(document, &settings, command));
+        matches.push(runs_download(document, command));
     }
 }
 
@@ -132,7 +129,7 @@ fn run_at_once(document: &Document, text: &str, view: &NormalizedText) -> Vec<Co
     let found: Vec<Range<usize>> = any_command()
         .find_iter(text)
         .take(MAX_COMMANDS)
-        .map(|found| found.range())
+        .map(|found| found.end() - found.as_str().trim_start().len()..found.end())
         .collect();
     let starts = found.iter().skip(1).map(|next| next.start);
     let ends = starts.chain([text.len()]);
@@ -153,8 +150,8 @@ fn run_at_once(document: &Document, text: &str, view: &NormalizedText) -> Vec<Co
 }
 
 /// The match for a command. Its fingerprint also covers the command, because a
-/// line can hold several, and other lines that change what it runs.
-fn runs_download<'a>(document: &'a Document, settings: &Settings<'a>, command: Command) -> Match {
+/// line can hold several, and the whole file if that decides what is downloaded.
+fn runs_download(document: &Document, command: Command) -> Match {
     let text = &document.text[command.span.clone()];
     let sender = command
         .address
@@ -170,12 +167,15 @@ fn runs_download<'a>(document: &'a Document, settings: &Settings<'a>, command: C
             format!("This runs whatever {sender} sends, now or later. Got Skills can’t check it.")
         }
     };
-    let run_lines = command.runs_later.map(|run| run.lines).unwrap_or_default();
     let also_covers = [
         if command.trustable { "plain" } else { "" },
         text,
-        &settings.behind(text),
-        &run_lines,
+        if names_its_address(text) {
+            ""
+        } else {
+            &document.digest
+        },
+        command.runs_later.as_ref().map_or("", |run| &run.digest),
     ]
     .join("\n");
     Match {
@@ -189,69 +189,21 @@ fn runs_download<'a>(document: &'a Document, settings: &Settings<'a>, command: C
     }
 }
 
-/// The most lines that a command's fingerprint covers one by one. Beyond that it
-/// covers the whole file.
-const MAX_SETTINGS: usize = 500;
-
-/// Every line that sets a variable or holds an address.
-struct Settings<'a> {
-    document: &'a Document,
-    by_variable: HashMap<&'a str, Vec<&'a str>>,
-    addresses: Vec<&'a str>,
+/// Whether `command` spells out the address it uses. If any of it comes from a
+/// variable or an argument, another line decides where it goes.
+pub fn names_its_address(command: &str) -> bool {
+    static SUBSTITUTION: OnceLock<Regex> = OnceLock::new();
+    static FILLED_IN: OnceLock<Regex> = OnceLock::new();
+    let substitution = compiled(&SUBSTITUTION, r"\$\([^\n)]*?\b(?:curl|wget)\b");
+    let filled_in = compiled(&FILLED_IN, r#"[${]|%s|["'`]\s*\+|\+\s*["'`]"#);
+    address_in(command).is_some() && !filled_in.is_match(&substitution.replace_all(command, ""))
 }
 
-impl<'a> Settings<'a> {
-    fn new(document: &'a Document) -> Self {
-        static ASSIGNED: OnceLock<Regex> = OnceLock::new();
-        let assigned = compiled(&ASSIGNED, r"(\w+)\s*[:?+]?=");
-        let mut by_variable: HashMap<&str, Vec<&str>> = HashMap::new();
-        let lines = || document.text.lines().map(str::trim);
-        for line in lines() {
-            for name in assigned.captures_iter(line).filter_map(|set| set.get(1)) {
-                by_variable.entry(name.as_str()).or_default().push(line);
-            }
-        }
-        Settings {
-            document,
-            by_variable,
-            addresses: lines().filter(|line| line.contains("://")).collect(),
-        }
-    }
-
-    /// The lines that decide what a command with a variable in it downloads.
-    fn behind(&self, command: &'a str) -> String {
-        static VARIABLE: OnceLock<Regex> = OnceLock::new();
-        let variables = |text: &'a str| {
-            compiled(&VARIABLE, r"\$(?:env:)?\{?(\w+)")
-                .captures_iter(text)
-                .filter_map(|used| Some(used.get(1)?.as_str()))
-        };
-        let mut next: Vec<&str> = variables(command).collect();
-        if next.is_empty() {
-            return String::new();
-        }
-        let mut seen = HashSet::new();
-        let mut lines: BTreeSet<&str> = self.addresses.iter().take(MAX_SETTINGS).copied().collect();
-        while let Some(name) = next.pop() {
-            if lines.len() >= MAX_SETTINGS || next.len() >= MAX_SETTINGS {
-                return self.document.digest.clone();
-            }
-            if seen.insert(name) {
-                for line in self.by_variable.get(name).into_iter().flatten() {
-                    lines.insert(line);
-                    next.extend(variables(line));
-                }
-            }
-        }
-        Vec::from_iter(lines).join("\n")
-    }
-}
-
-pub fn line_end(text: &str, from: usize) -> usize {
+fn line_end(text: &str, from: usize) -> usize {
     text[from..].find('\n').map_or(text.len(), |at| from + at)
 }
 
-pub fn line_start(text: &str, before: usize) -> usize {
+fn line_start(text: &str, before: usize) -> usize {
     text[..before].rfind('\n').map_or(0, |at| at + 1)
 }
 
@@ -277,8 +229,11 @@ fn blank(text: &mut String, range: &Range<usize>) {
 pub const DOWNLOAD_COMMAND: &str = "(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|urlretrieve|downloadfile)";
 
 /// Programs that run the code they are given.
-pub const INTERPRETER: &str =
-    r"(?:(?:[\w.~$/-]*/)?(?:sh|bash|zsh|dash|ksh|fish|python[\d.]*|node|perl|ruby|php)\b)";
+pub const INTERPRETER: &str = r"(?:(?:[\w.~$/-]*/)?(?:sh|bash|zsh|dash|ksh|csh|tcsh|fish|python[\d.]*|node(?:js)?|deno|bun|perl|ruby|php|lua|osascript|pwsh|powershell)\b)";
+
+/// `curl` or `wget`, also with its folder or behind `sudo`.
+const FETCHER: &str =
+    r"(?:(?:(?:sudo|command|env|exec)\s+(?:-\S+\s+)*)*(?:[\w./~-]*/)?(?:curl|wget)\b)";
 
 /// Commands and variables that can come before the one that is run.
 pub const WRAPPERS: &str = r#"(?:
@@ -287,13 +242,19 @@ pub const WRAPPERS: &str = r#"(?:
 
 /// Commands that pass on what they are given, or most of it.
 pub const FILTERS: &str = r"(?:
-    (?:sudo\s+)? (?:tee|cat|head|tail|tac|rev|sed|awk|grep|tr|cut|dd|pv|gunzip|zcat|gzip|base64|xxd|openssl)\b
+    (?:sudo\s+)? (?:tee|cat|head|tail|tac|rev|sed|awk|grep|tr|cut|sort|uniq|dd|pv|jq|yq|gunzip|zcat|gzip|bunzip2|bzip2|unxz|xz|zstd|base64|xxd|openssl|iconv)\b
     [^|;\n]* \|&?\s* )*";
+
+/// The arguments of a command up to a `|`. Text in quotes can hold a `|` too, and
+/// the value of an option can go on for some lines, as in `-d '{`.
+const ARGUMENTS: &str = r#"(?:
+      \s-[\w-]+[\s=]*(?: "(?:[^"\n]*\n){1,30}[^"\n]*" | '(?:[^'\n]*\n){1,30}[^'\n]*' )
+    | "[^"\n]*" | '[^'\n]*' | [^|\n] )*"#;
 
 /// A call that fetches an address from inside a program.
 pub const FETCH_CALL: &str = r#"(?:
       \burlopen\( | \b(?:requests|httpx|axios|HTTParty)\.(?:get|post|request)\(
-    | \b(?:fetch|axios|got)\( | \bhttps?\.get\(
+    | (?:^|[^\w.]|\b(?:window|globalThis)\.)(?:fetch|axios|got)\( | \bhttps?\.get\(
     | \bURI\.open\( | \bNet::HTTP\.get\w*\(? | \bopen\(\s*["']https?: | \bget\s*\(?\s*["']https?:
     | \bfile_get_contents\(\s*["']https?: )"#;
 
@@ -311,17 +272,22 @@ fn any_command() -> &'static Regex {
         let web_request = r"(?:iwr|irm|invoke-webrequest|invoke-restmethod|curl|wget|\(new-object\s+(?:system\.)?net\.webclient\)\.downloadstring)";
         with_ascii_boundaries(&format!(
             r#"(?imx)
-            \b(?:curl|wget)\b [^|\n]* \|&?\s* {FILTERS} [\\({{\s]*
-              (?: {WRAPPERS} {INTERPRETER} | (?-i:source|\.) (?: \s+(?:-|/dev/stdin) | \s*(?:$|[;&)`"']) ) )
+            \b(?:curl|wget)\b {ARGUMENTS} \|&?\s* {FILTERS} [\\({{\s]*
+              (?: {WRAPPERS} {INTERPRETER}
+                | xargs\b [^|\n]*? \b(?:sh|bash|zsh|dash|ksh)\s+-c\b
+                | (?-i:source|\.) (?: \s+(?:-|/dev/stdin) | \s*(?:$|[;&)`"']) ) )
             | \b(?:curl|wget)\b [^\n]*? >\(\s* {WRAPPERS} {INTERPRETER}
-            | \b(?:sh|bash|zsh|dash|ksh|eval)\b [^\n]*? (?:\$\(|`) \s* (?:curl|wget)\b
-            | \b{INTERPRETER} (?:\s+-[\w-]+)* [\s"'<]+ \$\(\s* (?:curl|wget)\b
-            | (?: \b(?:{INTERPRETER}|source) (?:\s+-[\w-]+)* | (?:^|[\s;&|(])\. ) \s+ <\(\s* (?:curl|wget)\b
-            | \b(?:fish|eval)\b (?:\s+-[\w-]+)* [\s"']+ \(\s* (?:curl|wget)\b
+            | \b(?:sh|bash|zsh|dash|ksh|eval)\b [^\n]*? (?:\$\(|`) \s* (?:[^\n()`]*?;\s*)? {FETCHER}
+            | \b{INTERPRETER} (?:\s+-[\w-]+)* [\s"'<]+ \$\(\s* {FETCHER}
+            | (?: \b(?:{INTERPRETER}|source) (?:\s+-[\w-]+)* | (?:^|[\s;&|(])\. ) \s+ <\(\s* {FETCHER}
+            | \b(?:source|\.)\s+/dev/stdin \s*<<<\s* ["']? (?:\$\(|`) \s* {FETCHER}
+            | \b(?:fish|eval)\b (?:\s+-[\w-]+)* [\s"']+ \(\s* {FETCHER}
             | (?:\b(?:iex|invoke-expression)\b|\[scriptblock\]::create) [^\n]*? \(\s* {web_request}
             | \b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b [^|\n]* \|\s* (?:iex|invoke-expression)\b
-            | (?-i:{RUN_CALL} \s* [^\n;]*? {FETCH_CALL})
-            | (?-i:{FETCH_CALL} [^\n;]* \.then\( [^\n;]*? \b(?:eval|Function)\b)
+            | (?-i:{RUN_CALL} \s* [^\n;]*? (?: {FETCH_CALL} | \b(?:popen|check_output|getoutput)\( [^\n;]*? \b(?:curl|wget)\b ))
+            | (?-i:["']-c["'] \s*,\s* [^\n;]*? {FETCH_CALL})
+            | (?-i:["']{INTERPRETER}["'] \s*\]? \s*,\s* [^\n;]*? \binput\s*=\s* [^\n;]*? {FETCH_CALL})
+            | (?-i:{FETCH_CALL} [^\n;]* (?:\n\s*\.[^\n;]*)*? \s* \.then\( [^\n;]*? \b(?:eval|Function)\b)
             "#
         ))
     })
@@ -331,21 +297,67 @@ fn any_command() -> &'static Regex {
 /// Trusting that address would clear the command.
 fn plain_commands(document: &Document) -> Vec<(Range<usize>, String)> {
     let text = &document.normalized.text;
+    if redefines_a_command(text) {
+        return Vec::new();
+    }
     plain_command()
         .captures_iter(text)
         .take(MAX_COMMANDS)
         .filter_map(|found| {
             let range = found.get(0)?.range();
             let address = found.iter().skip(1).flatten().next()?.as_str();
-            let before = as_written(document, line_start(text, range.start)..range.start);
-            let after = as_written(document, range.end..line_end(text, range.end));
+            let (start, end) = (line_start(text, range.start), line_end(text, range.end));
+            let around = Around {
+                before: as_written(document, start..range.start),
+                after: as_written(document, range.end..end),
+                is_continued: is_continued(&text[end..]),
+            };
             (as_written(document, range.clone()) == text[range.clone()]
                 && !joins_words(document, range.clone())
+                && !is_in_quotes(&text[..start], &text[end..])
                 && can_be_trusted(address)
-                && stands_alone(document, &before, &after))
+                && stands_alone(document, &around))
             .then(|| (range, address.to_string()))
         })
         .collect()
+}
+
+/// What surrounds a command: the rest of its line, and whether the next line
+/// goes on with the same expression.
+struct Around {
+    before: String,
+    after: String,
+    is_continued: bool,
+}
+
+/// Whether the line above ends with a quote and the line below starts with the same
+/// one, so that a command in between is only text for another.
+fn is_in_quotes(above: &str, below: &str) -> bool {
+    let is_quote = |c: &char| matches!(c, '"' | '\'');
+    let quote = above.trim_end().chars().next_back().filter(is_quote);
+    quote.is_some() && below.trim_start().chars().next() == quote
+}
+
+/// Whether the line after `line_end` goes on with an expression, as in a method
+/// that is called on the text above it.
+fn is_continued(line_end: &str) -> bool {
+    let next = line_end.trim_start_matches(['\r', '\n', ' ', '\t']);
+    next.starts_with(['.', '+', '[', '(', '{', '?', '&', '|', '%', ','])
+}
+
+/// Whether the file gives `curl`, a shell or the like another meaning. Commands
+/// that use it aren't what they seem.
+fn redefines_a_command(text: &str) -> bool {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN
+        .get_or_init(|| {
+            let names = "(?:curl|wget|sh|bash|zsh|dash|ksh|source|eval|iex|irm|iwr|invoke-expression|invoke-restmethod|invoke-webrequest)";
+            with_ascii_boundaries(&format!(
+                r"(?ix) \b{names}\s*\(\s*\)\s*[{{(] | \bfunction\s+(?:global:)?{names}\b
+                | (?-i:\bRUN)\s*\(\s*\) | \balias\s [^\n]*? \b{names}= | \b(?:set|new)-alias\s [^\n]*? \b{names}\b | \bhash\s+-p\b"
+            ))
+        })
+        .is_match(text)
 }
 
 /// Whether a `\` at a line end, with no space around it, joins two words of the
@@ -390,10 +402,11 @@ fn plain_command() -> &'static Regex {
 ///
 /// It has to start the line, or be the whole of a quoted text with no command
 /// that ends before it.
-fn stands_alone(document: &Document, before: &str, after: &str) -> bool {
+fn stands_alone(document: &Document, around: &Around) -> bool {
     static QUOTE: OnceLock<Regex> = OnceLock::new();
     static CHANGES: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
+    let Around { before, after, .. } = around;
     if starts_line(before) {
         return compiled(
             &END,
@@ -401,7 +414,7 @@ fn stands_alone(document: &Document, before: &str, after: &str) -> bool {
         )
         .is_match(after);
     }
-    let quote = compiled(&QUOTE, r#"\A(.*?)(\\?["'`])[\s$>#%]*\z"#);
+    let quote = compiled(&QUOTE, r#"\A(.*?)(\\?["'`])(?:\s|[$>#%]\s)*\z"#);
     let changes = compiled(&CHANGES, r"[;&]|\w=|\b(?:sudo|doas|eval)\b");
     if before.len() > MAX_TEXT_BEFORE || changes.is_match(before) {
         return false;
@@ -410,8 +423,10 @@ fn stands_alone(document: &Document, before: &str, after: &str) -> bool {
         return false;
     };
     after_closing_quote(&quote[2], after).is_some_and(|rest| match &quote[2] {
-        "`" => document.is_instructions() && is_inline_code(&quote[1], rest),
-        _ => is_only_run(&quote[1], rest),
+        "`" => {
+            document.is_instructions() && !around.is_continued && is_inline_code(&quote[1], rest)
+        }
+        _ => is_only_run(&quote[1], rest, around.is_continued),
     })
 }
 
@@ -434,31 +449,40 @@ fn is_inline_code(before: &str, rest: &str) -> bool {
 }
 
 /// Whether other quoted text is run by a plain shell, or is the only argument of
-/// a call or the only value on its line. Anything passed along with it could
-/// change what it does.
-fn is_only_run(before: &str, rest: &str) -> bool {
+/// a call or a value of its own. Anything passed along with it, or done to it,
+/// could change what it does.
+fn is_only_run(before: &str, rest: &str, is_continued: bool) -> bool {
     static SHELL: OnceLock<Regex> = OnceLock::new();
-    static VALUE: OnceLock<Regex> = OnceLock::new();
+    static CALL: OnceLock<Regex> = OnceLock::new();
+    static CALL_END: OnceLock<Regex> = OnceLock::new();
+    static KEY: OnceLock<Regex> = OnceLock::new();
     static VALUE_END: OnceLock<Regex> = OnceLock::new();
     let shell = compiled(
         &SHELL,
         r"\b(?:(?:sh|bash|zsh|dash|ksh)\s+-c|(?i:powershell|pwsh)(?i:\s+-executionpolicy\s+\w+)?\s+-(?i:c|command))\s+\z",
     );
-    let value = compiled(
-        &VALUE,
-        r#"\A(?:[\w\s.]*\w\(|[\s{\-]*["']?[\w-]+["']?\s*:)\s*\z"#,
-    );
+    if let Some(shell) = shell.find(before) {
+        return starts_line(&before[..shell.start()]);
+    }
+    if compiled(&CALL, r"\A[\w\s.]*\w\(\s*\z").is_match(before) {
+        return compiled(&CALL_END, r"\A\s*\)[\s)\]}]*[;,]?\s*\z").is_match(rest);
+    }
+    let is_listed = starts_line(before) && !before.trim().is_empty();
+    let key = compiled(&KEY, r#"\A[\s{\-]*["']?[\w-]+["']?\s*:\s*\z"#);
     let value_end = compiled(&VALUE_END, r"\A[\s)\]}]*[;,]?\s*\z");
-    starts_line(&shell.replace(before, "")) || value.is_match(before) && value_end.is_match(rest)
+    (is_listed || key.is_match(before))
+        && value_end.is_match(rest)
+        && !(is_continued && rest.trim().is_empty())
 }
 
 /// Whether there is nothing before a command on its line but list marks, a
-/// prompt, a label such as `run:` or Docker's `RUN`.
+/// prompt, a label such as `run:` or Docker's `RUN`. A mark needs a space after
+/// it: `$curl` is a variable.
 fn starts_line(before: &str) -> bool {
     static START: OnceLock<Regex> = OnceLock::new();
     compiled(
         &START,
-        r"\A(?:[\s\-*+>$#%|]|\d+[.)]\s)*(?:[A-Za-z]\w*:\s+|RUN\s+)?\z",
+        r"\A(?:\s|[>|]|(?:[\-*+$#%]|\d+[.)])\s)*(?:[A-Za-z]\w*:\s+|RUN\s+)?\z",
     )
     .is_match(before)
 }

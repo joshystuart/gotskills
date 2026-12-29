@@ -19,16 +19,42 @@ pub fn holds_program(document: &Document) -> bool {
         return true;
     }
     if document.is_data {
-        return program_line().is_match(text) || shell_command().is_match(text);
+        return has_command(text);
     }
     match document.extension().as_str() {
-        "json" | "jsonc" => serde_json::from_str::<IgnoredAny>(text).is_err(),
+        "json" | "jsonc" => !is_json(text),
         "yaml" | "yml" => !is_yaml(text),
         "html" | "htm" | "svg" | "xml" => !text.trim_start().starts_with('<'),
         _ => {
             let text = without_code_blocks(text);
             program_line().is_match(&text) || is_mostly_commands(&text)
         }
+    }
+}
+
+/// Whether any line is a command, or code that only a program has.
+pub fn has_command(text: &str) -> bool {
+    program_line().is_match(text) || shell_command().is_match(text)
+}
+
+/// Whether `text` is JSON, also as one value after another, or with the comments and trailing commas that
+/// settings files often have. A comment over several lines doesn't count, because
+/// a shell would run what is in it.
+fn is_json(text: &str) -> bool {
+    static STRING_OR_COMMENT: OnceLock<Regex> = OnceLock::new();
+    static TRAILING_COMMA: OnceLock<Regex> = OnceLock::new();
+    let is_valid = |text: &str| {
+        let mut values = serde_json::Deserializer::from_str(text).into_iter::<IgnoredAny>();
+        values.all(|value| value.is_ok())
+    };
+    let string_or_comment = compiled(
+        &STRING_OR_COMMENT,
+        r#"("(?:[^"\\\n]|\\.)*")|//[^\n]*|/\*[^\n]*?\*/"#,
+    );
+    let string_or_comma = compiled(&TRAILING_COMMA, r#"("(?:[^"\\\n]|\\.)*")|,(\s*[}\]])"#);
+    is_valid(text) || {
+        let text = string_or_comment.replace_all(text, "$1");
+        is_valid(&string_or_comma.replace_all(&text, "$1$2"))
     }
 }
 
@@ -43,17 +69,19 @@ fn is_yaml(text: &str) -> bool {
     );
     let statement = compiled(
         &STATEMENT,
-        r"\A(?:if|for|while|with|try|def|class|async|match|case|function)\b",
+        r"\A(?:(?:if|for|while|with|def|class|async|function)\s|try:)",
     );
     text.lines()
         .all(|line| line.is_empty() || entry.is_match(line) && !statement.is_match(line))
 }
 
+/// The text without its code blocks. One that is never closed is kept, so that it
+/// can't hide the rest of a file.
 fn without_code_blocks(text: &str) -> String {
     static CODE_BLOCK: OnceLock<Regex> = OnceLock::new();
     compiled(
         &CODE_BLOCK,
-        r"(?m)^[ \t>]*(?:```(?s:.*?)(?:^[ \t>]*```|\z)|~~~(?s:.*?)(?:^[ \t>]*~~~|\z))",
+        r"(?m)^[ \t>]*(?:```(?s:.*?)^[ \t>]*```|~~~(?s:.*?)^[ \t>]*~~~)",
     )
     .replace_all(text, "")
     .into_owned()
@@ -72,10 +100,11 @@ fn program_line() -> &'static Regex {
         | (?:const|let|var)\s+[\w{\[$][^\n=]*=
         | (?:async\s+)?(?:def|function)\s+\w+\s*\(
         | \w+\s*\(\)\s*\{
-        | (?:export\s+)?\w+=(?:["'$/~]|\$\()
+        | (?:export\s+)?\w+=["']?\$\(
+        | with\s+[\w.]+\(
         | \$\w+\s*=
-        | [\w.]+\s*=\s*[\w.]+\(
-        | (?:require|use)\s*\(?["'\w][^\n]*;$
+        | use\s+[\w:]+[^\n]*;$
+        | require\s*\(?["'][\w/.:@-]+["']
         | [^\n]*__import__\(
         | (?:if|while|for)\s[^\n]*;\s*(?:then|do)$
         | <\?php
@@ -88,7 +117,7 @@ fn shell_command() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     compiled(
         &PATTERN,
-        r"(?m)^[ \t]*(?:(?:sudo|env|exec)[ \t]+)?(?:curl|wget|cat|cp|mv|rm|tar|zip|gzip|base64|echo|printf|export|cd|sh|bash|python3?|node|nc|scp|rsync)[ \t]+[\w./~$'\x22-]",
+        r"(?m)^[ \t]*(?:(?:sudo|env|exec)[ \t]+)?(?:curl|wget|cat|cp|mv|rm|tar|zip|gzip|base64|openssl|xxd|echo|printf|export|cd|sh|bash|python3?|node|nc|scp|rsync)[ \t]+[\w./~$'\x22-]",
     )
 }
 
