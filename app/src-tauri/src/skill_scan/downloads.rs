@@ -47,6 +47,41 @@ const MAX_COMMANDS: usize = 200;
 /// change what the command does.
 const MAX_TEXT_BEFORE: usize = 4 * 1024;
 
+/// Everything a short JSON reader needs to reach with a dot. Many other names lead
+/// to something that can run code, such as `sys.breakpointhook`.
+const JSON_READER_ATTRIBUTES: &[&str] = &[
+    "load",
+    "loads",
+    "dump",
+    "dumps",
+    "stdin",
+    "stdout",
+    "stderr",
+    "buffer",
+    "read",
+    "write",
+    "exit",
+    "argv",
+    "get",
+    "keys",
+    "values",
+    "items",
+    "append",
+    "join",
+    "split",
+    "strip",
+    "startswith",
+    "endswith",
+    "lower",
+    "upper",
+    "replace",
+    "format",
+    "match",
+    "search",
+    "sub",
+    "findall",
+];
+
 /// The most inline code that is checked for anything but reading JSON.
 const MAX_INLINE_CODE: usize = 8 * 1024;
 
@@ -173,7 +208,7 @@ fn plain_commands(document: &Document) -> Vec<(Range<usize>, String)> {
             let after = as_written(document, range.end..line_end(text, range.end));
             (as_written(document, range.clone()) == text[range.clone()]
                 && can_be_trusted(address)
-                && stands_alone(&before, &after))
+                && stands_alone(document, &before, &after))
             .then(|| (range, address.to_string()))
         })
         .collect()
@@ -212,7 +247,7 @@ fn plain_command() -> &'static Regex {
 ///
 /// It has to start the line, or be the whole of a quoted text with no command
 /// that ends before it.
-fn stands_alone(before: &str, after: &str) -> bool {
+fn stands_alone(document: &Document, before: &str, after: &str) -> bool {
     static QUOTE: OnceLock<Regex> = OnceLock::new();
     static CHANGES: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
@@ -232,7 +267,7 @@ fn stands_alone(before: &str, after: &str) -> bool {
         return false;
     };
     after_closing_quote(&quote[2], after).is_some_and(|rest| match &quote[2] {
-        "`" => is_inline_code(&quote[1], rest),
+        "`" => document.is_instructions() && is_inline_code(&quote[1], rest),
         _ => is_only_run(&quote[1], rest),
     })
 }
@@ -244,10 +279,12 @@ fn is_inline_code(before: &str, rest: &str) -> bool {
     static INLINE_CODE: OnceLock<Regex> = OnceLock::new();
     static PROSE: OnceLock<Regex> = OnceLock::new();
     static PROGRAM: OnceLock<Regex> = OnceLock::new();
+    static CONTINUES: OnceLock<Regex> = OnceLock::new();
     let words = compiled(&INLINE_CODE, r"`[^`]*`").replace_all(before, "");
     let prose = compiled(&PROSE, r"\A[\w\s.,:?!'‘’“”*#>/()|\-–—]*\z");
-    let program = compiled(&PROGRAM, r"\|\||\?\.|\.\w+\s*\(|\)\s*\(|\)\s*\z");
-    prose.is_match(&words) && !program.is_match(&words) && !rest.contains(['(', '[', '{'])
+    let program = compiled(&PROGRAM, r"\|\||\?\.|\.\w+\s*\(|\)\s*\(|(?:\)|\w\()\s*\z");
+    let continues = compiled(&CONTINUES, r"\A\.\w|[+{]|\.\w+\s*\(|\)\s*\(|\beval\b");
+    prose.is_match(&words) && !program.is_match(&words) && !continues.is_match(rest)
 }
 
 /// Whether other quoted text is run by a plain shell, or is the only argument of
@@ -343,12 +380,14 @@ fn output_is_kept(before: &str, after: &str) -> bool {
 }
 
 /// The length of the interpreter's arguments, when they are code that only
-/// parses standard input as JSON.
+/// parses standard input as JSON. The code must be ASCII, because Python reads
+/// some other letters in a name as plain ones.
 fn json_code_len(arguments: &str) -> Option<usize> {
     static CODE: OnceLock<Regex> = OnceLock::new();
     static PARSES: OnceLock<Regex> = OnceLock::new();
     static CAN_RUN: OnceLock<Regex> = OnceLock::new();
     static IMPORT: OnceLock<Regex> = OnceLock::new();
+    static ATTRIBUTE: OnceLock<Regex> = OnceLock::new();
 
     let mut limit = arguments.len().min(MAX_INLINE_CODE);
     while !arguments.is_char_boundary(limit) {
@@ -364,18 +403,21 @@ fn json_code_len(arguments: &str) -> Option<usize> {
         return Some(len);
     };
 
-    let is_fixed = found.get(1).is_some() || !code.contains(['$', '`']);
+    let is_fixed = code.is_ascii() && (found.get(1).is_some() || !code.contains(['$', '`']));
     let parses = compiled(&PARSES, r"\bjson\.loads?\(\s*sys\.stdin\b").is_match(code);
     let can_run = compiled(
         &CAN_RUN,
-        r"\b(?:as|exec\w*|eval|compile|subprocess|os|system|popen|spawn\w*|fork|importlib|modules|builtins|codecs|getattr|setattr|globals|locals|vars|open|breakpoint)\b|__",
+        r"\b(?:exec\w*|eval|compile|open|input|getattr|setattr|delattr|globals|locals|vars|breakpoint|help|from|as)\b|\bfile\s*\(|__",
     )
     .is_match(code);
-    let only_known_imports = compiled(&IMPORT, r"\b(?:import|from)\s+([\w.]+(?:\s*,\s*[\w.]+)*)")
+    let only_known_modules = compiled(&IMPORT, r"\bimport\s+(\w+(?:\s*,\s*\w+)*)")
         .captures_iter(code)
         .flat_map(|import| import.extract::<1>().1[0].split(','))
-        .all(|name| matches!(name.trim(), "json" | "sys" | "re" | "datetime"));
-    (is_fixed && parses && !can_run && only_known_imports).then_some(len)
+        .all(|name| matches!(name.trim(), "json" | "sys" | "re"));
+    let only_known_attributes = compiled(&ATTRIBUTE, r"\.\s*([A-Za-z_]\w*)")
+        .captures_iter(code)
+        .all(|attribute| JSON_READER_ATTRIBUTES.contains(&&attribute[1]));
+    (is_fixed && parses && !can_run && only_known_modules && only_known_attributes).then_some(len)
 }
 
 /// The address a command downloads, as far as it can be told.

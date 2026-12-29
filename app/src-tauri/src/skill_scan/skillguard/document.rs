@@ -120,17 +120,24 @@ impl Document {
             .saturating_sub(1)
     }
 
-    /// `span` widened to whole lines, without the last line break.
+    /// `span` widened to whole lines, without the last line break. Lines joined by
+    /// a `\` at the end count as one, because a shell reads them as one command.
     pub fn whole_lines(&self, span: &Range<usize>) -> Range<usize> {
-        let start = self.line_starts[self.line_at(span.start)];
-        let last = self.line_at(span.end.saturating_sub(1).max(span.start));
-        let end = self
-            .line_starts
-            .get(last + 1)
-            .copied()
-            .unwrap_or(self.text.len());
-        let text = self.text[start..end].trim_end_matches(['\r', '\n']);
-        start..start + text.len()
+        let mut first = self.line_at(span.start);
+        while first > 0 && self.line(first - 1).ends_with('\\') {
+            first -= 1;
+        }
+        let mut last = self.line_at(span.end.saturating_sub(1).max(span.start));
+        while last + 1 < self.line_starts.len() && self.line(last).ends_with('\\') {
+            last += 1;
+        }
+        self.line_starts[first]..self.line_starts[last] + self.line(last).len()
+    }
+
+    fn line(&self, index: usize) -> &str {
+        let next = self.line_starts.get(index + 1);
+        let end = next.copied().unwrap_or(self.text.len());
+        self.text[self.line_starts[index]..end].trim_end_matches(['\r', '\n'])
     }
 
     /// The original text behind a match in the normalized text.

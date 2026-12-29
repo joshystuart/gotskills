@@ -30,7 +30,7 @@ This directory holds rules and text handling ported from [duc99nd/skillguard](ht
 
 - The command line, output formats and configuration.
 - Folder discovery. The files come from the installer's `SkillTree`, so a scan reads exactly what an install writes.
-- The MCP configuration rules (SG-023 to SG-028) and the checks on agent settings and hook files, apart from the two parts of SG-032 above.
+- The MCP configuration rules (SG-023 to SG-028) and the checks on agent settings and hook files, apart from the two parts of SG-032 above. SG-030 for a configuration file that can't be parsed goes with them.
 - Inline ignore comments. One is always reported and never honoured.
 
 ## What was changed
