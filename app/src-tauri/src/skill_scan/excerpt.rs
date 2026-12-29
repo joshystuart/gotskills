@@ -1,6 +1,7 @@
 //! Matched text, shortened and with hidden characters spelt out.
 
-use super::skillguard::normalize::{is_hidden, is_tag_block};
+use super::skillguard::normalize::{is_bmp_variation_selector, is_hidden, is_tag_block};
+use super::skillguard::unicode::is_stray_variation_selector;
 
 const MAX_LENGTH: usize = 280;
 const LENGTH_BEFORE_MATCH: usize = 80;
@@ -32,7 +33,11 @@ pub fn excerpt(lines: &str, matched: usize) -> String {
 pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
+    let mut last = None;
     while let Some(c) = chars.next() {
+        let before = last.replace(c);
+        let is_stray = is_bmp_variation_selector(c)
+            && is_stray_variation_selector(before, chars.peek().copied());
         if let Some(first) = tag_letter(c) {
             out.push_str("[hidden: ");
             out.push(first);
@@ -43,7 +48,7 @@ pub fn visible(text: &str) -> String {
             out.push(']');
         } else if c == '\r' && chars.peek() == Some(&'\n') {
             continue;
-        } else if is_hidden(c) && !matches!(c, '\n' | '\t') {
+        } else if is_stray || is_hidden(c) && !matches!(c, '\n' | '\t') {
             out.push_str(&format!("\\u{{{:04X}}}", c as u32));
         } else {
             out.push(c);

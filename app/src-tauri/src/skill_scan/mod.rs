@@ -4,9 +4,12 @@
 //! skill. Finding nothing doesn't mean a skill is harmless.
 
 mod checks;
+mod code_files;
 mod downloads;
 mod excerpt;
 pub mod installers;
+mod kept_downloads;
+mod plain_commands;
 mod skillguard;
 pub mod store;
 
@@ -35,7 +38,7 @@ use skillguard::matches::MAX_FINDINGS_PER_RULE;
 /// Raise this whenever a rule, a check or the shape of a saved finding changes,
 /// so that every skill is scanned again. Changing the built-in Trusted
 /// Installers doesn't need it.
-pub const SCANNER_VERSION: i64 = 1;
+pub const SCANNER_VERSION: i64 = 2;
 
 /// The most findings kept for one skill. The rest are summed up in one more.
 const MAX_FINDINGS_PER_SKILL: usize = 500;
@@ -157,28 +160,28 @@ pub struct ScannedFiles {
 impl ScannedFiles {
     /// The result for a skill that couldn't be scanned, so that it stands out
     /// instead of looking harmless.
-    pub fn failed(content_hash: &str) -> Self {
+    pub fn failed(version: &str) -> Self {
         ScannedFiles {
-            findings: vec![Finding::whole_skill(&FAILED, content_hash)],
+            findings: vec![Finding::whole_skill(&FAILED, version)],
             unscanned: Vec::new(),
             complete: false,
         }
     }
 }
 
-/// Scan the files that installing the skill would write. `content_hash`
-/// identifies this version of the skill.
-pub fn scan_skill(tree: &SkillTree, content_hash: &str) -> ScannedFiles {
-    guarded(content_hash, || scan_files(tree, content_hash))
+/// Scan the files that installing the skill would write. `version` identifies
+/// their contents, including what any link leads to.
+pub fn scan_skill(tree: &SkillTree, version: &str) -> ScannedFiles {
+    guarded(version, || scan_files(tree, version))
 }
 
 /// Turn a panic into a failed scan: a bug in a rule must not stop a sync or let
 /// a skill look harmless.
-fn guarded(content_hash: &str, scan: impl FnOnce() -> ScannedFiles) -> ScannedFiles {
-    catch_unwind(AssertUnwindSafe(scan)).unwrap_or_else(|_| ScannedFiles::failed(content_hash))
+fn guarded(version: &str, scan: impl FnOnce() -> ScannedFiles) -> ScannedFiles {
+    catch_unwind(AssertUnwindSafe(scan)).unwrap_or_else(|_| ScannedFiles::failed(version))
 }
 
-fn scan_files(tree: &SkillTree, content_hash: &str) -> ScannedFiles {
+fn scan_files(tree: &SkillTree, version: &str) -> ScannedFiles {
     let mut files: Vec<(String, &Path)> = tree
         .files()
         .map(|(relative, real)| (relative.to_string_lossy().replace('\\', "/"), real))
@@ -200,10 +203,9 @@ fn scan_files(tree: &SkillTree, content_hash: &str) -> ScannedFiles {
                 excerpt: format!("{format} program"),
                 ..Finding::whole_file(&PROGRAM, path, &digest)
             }]),
-            Ok(Contents::Binary) => unscanned.push(path),
             Err(_) => {
                 complete = false;
-                findings.extend(vec![Finding::whole_file(&UNREADABLE, path, content_hash)]);
+                findings.extend(vec![Finding::whole_file(&UNREADABLE, path, version)]);
             }
         }
     }
@@ -217,6 +219,12 @@ fn scan_files(tree: &SkillTree, content_hash: &str) -> ScannedFiles {
 /// A pattern that is compiled the first time it is used.
 fn compiled(cache: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cache.get_or_init(|| Regex::new(pattern).expect("valid pattern"))
+}
+
+/// Compile a pattern with word boundaries that only look at ASCII. The usual
+/// ones make a long search many times slower in text that isn't all ASCII.
+fn with_ascii_boundaries(pattern: &str) -> Regex {
+    Regex::new(&pattern.replace(r"\b", r"(?-u:\b)")).expect("valid pattern")
 }
 
 fn scan_document(document: &Document) -> Vec<Finding> {
@@ -248,7 +256,7 @@ fn finding_for(document: &Document, found: Match, at_limit: bool) -> Finding {
             let lines = document.whole_lines(span);
             let text = &document.text[lines.clone()];
             (
-                Some(document.line_at(span.start) + 1),
+                Some(document.line_number(span.start)),
                 excerpt(text, span.start - lines.start),
                 covers(if at_limit { &document.digest } else { text }),
             )

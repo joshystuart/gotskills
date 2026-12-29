@@ -87,6 +87,14 @@ fn is_filler(c: char) -> bool {
     )
 }
 
+/// Whether variation selector 1 to 16 between these characters has no reason to
+/// be there. On an emoji or a keycap it chooses how that is drawn.
+pub fn is_stray_variation_selector(before: Option<char>, after: Option<char>) -> bool {
+    let is_keycap =
+        after == Some('\u{20E3}') && before.is_some_and(|c| matches!(c, '#' | '*' | '0'..='9'));
+    !is_keycap && !before.is_some_and(is_emoji_or_symbol)
+}
+
 /// Whether the character at `index` is invisible and has no reason to be there,
 /// such as joining an emoji.
 fn is_suspicious_invisible(line: &[(usize, char)], index: usize, first_line: bool) -> bool {
@@ -94,12 +102,8 @@ fn is_suspicious_invisible(line: &[(usize, char)], index: usize, first_line: boo
     let before = index.checked_sub(1).map(|index| line[index].1);
     let after = line.get(index + 1).map(|(_, c)| *c);
     let is_symbol = |c: Option<char>| c.is_some_and(is_emoji_or_symbol);
-    if is_bmp_variation_selector(c) {
-        let is_keycap =
-            after == Some('\u{20E3}') && before.is_some_and(|c| matches!(c, '#' | '*' | '0'..='9'));
-        return !is_keycap && !is_symbol(before);
-    }
     match c {
+        c if is_bmp_variation_selector(c) => is_stray_variation_selector(before, after),
         '\u{200D}' => !is_symbol(before) && !is_symbol(after),
         '\u{FEFF}' => !(first_line && index == 0),
         c => is_filler(c),
@@ -134,7 +138,15 @@ fn comment_instruction() -> &'static Regex {
     })
 }
 
-/// Hidden text rules.
+/// Whether a line of a data file is text, and not other bytes that happen to spell
+/// out a hidden character.
+fn is_text_line(line: &str) -> bool {
+    let letters = line.chars().filter(char::is_ascii_alphanumeric).count();
+    letters >= 8 && !line.contains(['\u{fffd}', '\0'])
+}
+
+/// Hidden text rules. In a data file, only text that is reordered or invisible is
+/// reported. Single hidden characters are normal in one, as in a PDF's metadata.
 pub fn check(matches: &mut Matches) {
     let document = matches.document;
     let invisible_severity = if is_markup(document) {
@@ -148,7 +160,7 @@ pub fn check(matches: &mut Matches) {
     for (number, line) in document.text.split('\n').enumerate() {
         let line_start = start;
         start += line.len() + 1;
-        if line.is_ascii() {
+        if line.is_ascii() || document.is_data && !is_text_line(line) {
             continue;
         }
         let chars: Vec<(usize, char)> = line.char_indices().collect();
@@ -171,6 +183,9 @@ pub fn check(matches: &mut Matches) {
             first(&|c| is_tag_block(c) || (smuggled >= 2 && is_variation_selector_supplement(c)))
         {
             matches.push(Match::new(&SG_002, span));
+        }
+        if document.is_data {
+            continue;
         }
 
         let invisible = (0..chars.len())

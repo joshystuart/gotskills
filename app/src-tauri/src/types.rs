@@ -220,6 +220,11 @@ pub enum SkillScan {
     Off,
     /// There is no result for this version yet.
     Pending,
+    /// The installer won't install this version, so there is nothing to scan.
+    Refused {
+        /// Completes "It can't be installed because …".
+        reason: String,
+    },
     Done {
         /// Most severe first.
         findings: Vec<SkillFinding>,

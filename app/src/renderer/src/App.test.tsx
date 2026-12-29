@@ -6317,6 +6317,13 @@ describe('Security findings', () => {
     expect(await showScan({ state: 'pending' })).toHaveTextContent('Not scanned yet')
   })
 
+  it('says when a skill can’t be installed or scanned, and why', async () => {
+    const reason = 'its link "notes.txt" points outside the repository\'s files'
+    const section = await showScan({ state: 'refused', reason })
+    expect(section).toHaveTextContent(`This skill can’t be installed or scanned because ${reason}.`)
+    expect(section).not.toHaveTextContent('Not scanned yet')
+  })
+
   it('says when scanning is off, with a way to Settings', async () => {
     const section = await showScan({ state: 'off' })
     expect(section).toHaveTextContent('Scanning is off')
@@ -6328,6 +6335,7 @@ describe('Security findings', () => {
     ['done with findings', done([finding()])],
     ['done without findings', done([])],
     ['pending', { state: 'pending' }],
+    ['refused', { state: 'refused', reason: 'it is larger than 500 MB' }],
     ['off', { state: 'off' }],
   ] as [string, SkillScan][])('never claims the skill is safe when %s', async (_name, scan) => {
     expect(await showScan(scan)).not.toHaveTextContent(/safe|secure|verified/i)

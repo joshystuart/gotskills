@@ -1,9 +1,11 @@
 //! Ported from duc99nd/skillguard@0.1.6 (MIT License), `src/normalize.rs`.
 //! See UPSTREAM.md in this directory for maintenance notes.
 
-/// A document with hidden characters removed, shell line continuations joined
-/// and lookalike letters folded to ASCII, so that a rule matches what a reader
-/// would see. Keeps a map back to the original text.
+use std::ops::Range;
+
+/// A document with hidden characters removed, lines that end in `\` joined and
+/// lookalike letters folded to ASCII, so that a rule matches what a reader would
+/// see. Keeps a map back to the original text.
 pub struct NormalizedText {
     pub text: String,
     /// For every byte of `text`, where it started in the original.
@@ -17,6 +19,11 @@ impl NormalizedText {
             .get(offset)
             .copied()
             .unwrap_or(self.original_len)
+    }
+
+    /// The original text behind a range of this one.
+    pub fn original_span(&self, normalized: Range<usize>) -> Range<usize> {
+        self.original_offset(normalized.start)..self.original_offset(normalized.end)
     }
 }
 
@@ -237,8 +244,20 @@ pub fn find_mixed_script_word(line: &str) -> Option<MixedScriptWord> {
     None
 }
 
-/// Build the view of `raw` that rules match against.
+/// Build the view of `raw` that rules match against. Lines joined by a `\` have a
+/// space between them, as a reader sees them.
 pub fn normalize_for_matching(raw: &str) -> NormalizedText {
+    normalize(raw, " ")
+}
+
+/// Build the view of `raw` that a shell runs, where lines joined by a `\` have
+/// nothing between them: `cu\` above `rl` is `curl`. That includes a line that
+/// starts with `#`, which in a document is often a prompt.
+pub fn normalize_as_shell(raw: &str) -> NormalizedText {
+    normalize(raw, "")
+}
+
+fn normalize(raw: &str, line_join: &str) -> NormalizedText {
     let mut text = String::with_capacity(raw.len());
     let mut byte_map = Vec::with_capacity(raw.len());
     let mut chars = raw.char_indices();
@@ -247,22 +266,18 @@ pub fn normalize_for_matching(raw: &str) -> NormalizedText {
         if is_stripped(c) {
             continue;
         }
-        let mut folded = fold_confusable_to_ascii(c).unwrap_or(c);
-        if c == '\\' {
-            let rest = chars.as_str();
-            let line_break = if rest.starts_with('\n') {
-                1
-            } else if rest.starts_with("\r\n") {
-                2
-            } else {
-                0
-            };
-            for _ in 0..line_break {
-                chars.next();
-                folded = ' ';
-            }
+        let rest = chars.as_str();
+        let line_break = match c {
+            '\\' if rest.starts_with('\n') => 1,
+            '\\' if rest.starts_with("\r\n") => 2,
+            _ => 0,
+        };
+        if line_break > 0 {
+            chars.nth(line_break - 1);
+            text.push_str(line_join);
+        } else {
+            text.push(fold_confusable_to_ascii(c).unwrap_or(c));
         }
-        text.push(folded);
         byte_map.resize(text.len(), offset);
     }
 
