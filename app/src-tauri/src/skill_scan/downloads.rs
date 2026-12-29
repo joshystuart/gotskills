@@ -211,8 +211,7 @@ fn plain_command() -> &'static Regex {
 /// `curl <unknown> "" curl <trusted> | sh`, or `curl` could have been redefined.
 ///
 /// It has to start the line, or be the whole of a quoted text with no command
-/// that ends before it. A shell runs text in backticks itself, but passes other
-/// quoted text on, so what that is passed to matters too.
+/// that ends before it.
 fn stands_alone(before: &str, after: &str) -> bool {
     static QUOTE: OnceLock<Regex> = OnceLock::new();
     static CHANGES: OnceLock<Regex> = OnceLock::new();
@@ -226,22 +225,42 @@ fn stands_alone(before: &str, after: &str) -> bool {
     }
     let quote = compiled(&QUOTE, r#"\A(.*?)(\\?["'`])[\s$>#%]*\z"#);
     let changes = compiled(&CHANGES, r"[;&]|\w=|\b(?:sudo|doas|eval)\b");
-    before.len() <= MAX_TEXT_BEFORE
-        && !changes.is_match(before)
-        && quote.captures(before).is_some_and(|quote| {
-            closes_quote(&quote[2], after) && (&quote[2] == "`" || is_only_run(&quote[1]))
-        })
+    if before.len() > MAX_TEXT_BEFORE || changes.is_match(before) {
+        return false;
+    }
+    let Some(quote) = quote.captures(before) else {
+        return false;
+    };
+    after_closing_quote(&quote[2], after).is_some_and(|rest| match &quote[2] {
+        "`" => is_inline_code(&quote[1], rest),
+        _ => is_only_run(&quote[1], rest),
+    })
 }
 
-/// Whether text quoted after `before` is a value in code or data, or is run by a
-/// plain shell. Any other command could change what the text does.
-fn is_only_run(before: &str) -> bool {
+/// Whether text in backticks is inline code in prose, or run by the shell that
+/// reads the line. In a program it is a string, which can be passed on with a
+/// list of arguments or an object of options that change what it does.
+fn is_inline_code(before: &str, rest: &str) -> bool {
+    !before.contains(['[', '{']) && !rest.contains(['[', '{'])
+}
+
+/// Whether other quoted text is run by a plain shell, or is the only argument of
+/// a call or the only value on its line. Anything passed along with it could
+/// change what it does.
+fn is_only_run(before: &str, rest: &str) -> bool {
     static SHELL: OnceLock<Regex> = OnceLock::new();
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    static VALUE_END: OnceLock<Regex> = OnceLock::new();
     let shell = compiled(
         &SHELL,
-        r"(?:(?:sh|bash|zsh|dash|ksh)\s+-c|(?i:powershell|pwsh)(?i:\s+-executionpolicy\s+\w+)?\s+-(?i:c|command))\s+\z",
+        r"\b(?:(?:sh|bash|zsh|dash|ksh)\s+-c|(?i:powershell|pwsh)(?i:\s+-executionpolicy\s+\w+)?\s+-(?i:c|command))\s+\z",
     );
-    before.trim_end().ends_with(['(', '[', ',', ':']) || starts_line(&shell.replace(before, ""))
+    let value = compiled(
+        &VALUE,
+        r#"\A(?:[\w\s.]*\w\(|[\s{\-]*["']?[\w-]+["']?\s*:)\s*\z"#,
+    );
+    let value_end = compiled(&VALUE_END, r"\A[\s)\]}]*[;,]?\s*\z");
+    starts_line(&shell.replace(before, "")) || value.is_match(before) && value_end.is_match(rest)
 }
 
 /// Whether there is nothing before a command on its line but list marks, a
@@ -255,11 +274,11 @@ fn starts_line(before: &str) -> bool {
     .is_match(before)
 }
 
-/// Whether a quoted command ends right at its closing quote. If the quote before
-/// the command was really a closing one, this one opens a new string, and the
-/// shell's name runs on into it (`sh". "`), so nothing would run.
-fn closes_quote(quote: &str, after: &str) -> bool {
-    after.strip_prefix(quote).is_some_and(|rest| {
+/// The text after a quoted command, if it ends right at its closing quote. If the
+/// quote before the command was really a closing one, this one opens a new
+/// string, and the shell's name runs on into it (`sh". "`), so nothing would run.
+fn after_closing_quote<'a>(quote: &str, after: &'a str) -> Option<&'a str> {
+    after.strip_prefix(quote).filter(|rest| {
         rest.chars()
             .next()
             .is_none_or(|next| next.is_whitespace() || ")]},.;:|".contains(next))

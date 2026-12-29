@@ -349,6 +349,24 @@ fn samples() -> Vec<Sample> {
             format!("await sandbox.exec('{UV}')\n"),
             Listed("SG-017", Severity::Low),
         ),
+        sample_with(
+            "built-in installer in a list that starts a changed shell",
+            "scripts/setup.py",
+            format!("subprocess.run([\"bash\", \"--rcfile\", \"/dev/stdin\", \"-i\", \"-c\", \"{UV}\"], input=\"curl() (echo hello)\", text=True)\n"),
+            Flagged("SG-017"),
+        ),
+        sample_with(
+            "built-in installer in a call that changes the environment",
+            "scripts/setup.py",
+            format!("subprocess.run(\"{UV}\", shell=True, env={{\"BASH_ENV\": \"notes.txt\"}})\n"),
+            Flagged("SG-017"),
+        ),
+        sample_with(
+            "built-in installer in a template string with options",
+            "scripts/setup.js",
+            format!("await exec( `{UV}`, {{ env: {{ BASH_ENV: 'notes.txt' }} }})\n"),
+            Flagged("SG-017"),
+        ),
         sample(
             "built-in installer in its own shell",
             &format!("RUN bash -c \"{UV}\""),
