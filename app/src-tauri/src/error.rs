@@ -17,6 +17,13 @@ pub enum AppError {
         folder_name: String,
         target: String,
     },
+    /// A Flagged Skill, held back until the user accepts its findings.
+    #[error("{message}")]
+    FlaggedSkill {
+        message: String,
+        registry_id: String,
+        folder_name: String,
+    },
     /// A registry URL failed validation.
     #[error("{message}")]
     RegistryUrlInvalid { message: String },
@@ -54,6 +61,17 @@ impl AppError {
     pub fn invalid(message: impl Into<String>) -> Self {
         AppError::InvalidInput {
             message: message.into(),
+        }
+    }
+
+    /// Build the refusal of a Flagged Skill.
+    pub fn flagged_skill(registry_id: &str, folder_name: &str) -> Self {
+        AppError::FlaggedSkill {
+            message: format!(
+                "\"{folder_name}\" is held back until you review its security findings."
+            ),
+            registry_id: registry_id.into(),
+            folder_name: folder_name.into(),
         }
     }
 
@@ -109,6 +127,19 @@ mod tests {
                 "occupant": "external",
                 "folderName": "alpha",
                 "target": "~/.agents/skills"
+            })
+        );
+    }
+
+    #[test]
+    fn a_flagged_skill_serialises_with_its_identity() {
+        assert_eq!(
+            serde_json::to_value(AppError::flagged_skill("reg-1", "alpha")).unwrap(),
+            json!({
+                "kind": "flagged-skill",
+                "message": "\"alpha\" is held back until you review its security findings.",
+                "registryId": "reg-1",
+                "folderName": "alpha"
             })
         );
     }

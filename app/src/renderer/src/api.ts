@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import {
   IpcEvent,
   IpcRequest,
+  FlaggedSkillError,
   InstallationCollisionError,
   type RendererApi,
   type Unsubscribe,
@@ -14,6 +15,7 @@ interface TauriFailure {
   kind: string
   message: string
   occupant?: 'managed' | 'external'
+  registryId?: string
   folderName?: string
   target?: string
 }
@@ -43,6 +45,13 @@ export function toError(failure: unknown): Error {
         failure.target ?? ''
       )
     }
+    if (failure.kind === 'flagged-skill') {
+      return new FlaggedSkillError(
+        failure.message,
+        failure.registryId ?? '',
+        failure.folderName ?? ''
+      )
+    }
     return new Error(failure.message)
   }
   return new Error(typeof failure === 'string' ? failure : 'Unknown error')
@@ -69,6 +78,9 @@ const api: RendererApi = {
   setSyncConcurrency: (concurrency) => call('setSyncConcurrency', { concurrency }),
   getScanSkills: () => call('getScanSkills'),
   setScanSkills: (enabled) => call('setScanSkills', { enabled }),
+  listTrustedInstallers: () => call('listTrustedInstallers'),
+  addTrustedInstaller: (address) => call('addTrustedInstaller', { address }),
+  removeTrustedInstaller: (address) => call('removeTrustedInstaller', { address }),
   checkAppUpdate: () => call('checkAppUpdate'),
   getAutoDownloadAppUpdates: () => call('getAutoDownloadAppUpdates'),
   setAutoDownloadAppUpdates: (enabled) => call('setAutoDownloadAppUpdates', { enabled }),
@@ -83,6 +95,7 @@ const api: RendererApi = {
   install: (request) => call('install', { request }),
   reconcile: (request) => call('reconcile', { request: request ?? null }),
   repair: (request) => call('repair', { request }),
+  acceptFindings: (request) => call('acceptFindings', { request }),
   uninstall: (request) => call('uninstall', { request }),
   getCatalogue: () => call('getCatalogue'),
   refresh: () => call('refresh'),

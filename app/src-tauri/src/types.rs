@@ -159,11 +159,20 @@ pub struct AutoUpdateFailure {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HeldSkill {
+    pub folder_name: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AutoUpdateResult {
     pub registry_id: String,
     pub registry_label: String,
     pub updated: Vec<AutoUpdatedSkill>,
     pub failed: Vec<AutoUpdateFailure>,
+    /// Flagged Skills whose update wasn't installed.
+    pub held: Vec<HeldSkill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +215,39 @@ pub struct SkillFinding {
     /// What a download-and-run command downloads, when it could be told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// Whether trusting the address would clear this finding.
+    pub can_trust_address: bool,
+    /// Whether the user accepted this finding in this skill.
+    pub accepted: bool,
+}
+
+impl SkillFinding {
+    /// Whether this finding makes its skill a Flagged Skill.
+    pub fn holds_back(&self) -> bool {
+        self.severity >= Severity::High && !self.accepted
+    }
+}
+
+/// Accept findings the user was shown, and trust addresses in them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptFindingsRequest {
+    pub registry_id: String,
+    pub folder_name: String,
+    pub fingerprints: Vec<String>,
+    /// Each must be the address of a named finding that trusting it would clear.
+    #[serde(default)]
+    pub trust_addresses: Vec<String>,
+}
+
+/// An address whose plain download-and-run command doesn't flag a skill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedInstaller {
+    pub address: String,
+    /// The tool it installs, for one that is built in and can't be removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
 }
 
 /// The Skill Scan of a skill's latest version.

@@ -33,7 +33,7 @@ The colour that marks a registry and its skills across the app, either chosen by
 _Avoid_: Registry dot, tag colour
 
 **Auto Update**:
-A per-registry setting, off unless the user turns it on, under which every successful sync brings that registry's installed skills up to its latest snapshot. It only updates installed skills; it never installs, repairs or removes them.
+A per-registry setting, off unless the user turns it on, under which every successful sync brings that registry's installed skills up to its latest snapshot. It only updates installed skills; it never installs, repairs or removes them. It holds back a Flagged Skill, which keeps its installed version.
 _Avoid_: Auto sync, auto install
 
 **App Update**:
@@ -91,6 +91,14 @@ _Avoid_: Audit, verification, safety check
 One problem a Skill Scan reports in one file of a skill, with a severity of low, medium, high or critical, an explanation and the text that matched. It keeps its identity when the text around it moves.
 _Avoid_: Issue, vulnerability, alert
 
+**Accepted Finding**:
+A Finding the user has seen and chosen to live with, in one skill of one registry. It is still listed, but no longer makes the skill a Flagged Skill. It covers every install target and later versions of the skill, for as long as the Finding stays the same.
+_Avoid_: Ignored finding, dismissed finding, exception
+
+**Flagged Skill**:
+A skill whose latest version has at least one high or critical Finding that isn't accepted. The app doesn't install, update, repair or replace it until the user accepts its Findings. Copies that are already installed stay as they are. Nothing is flagged while scanning is off.
+_Avoid_: Blocked skill, unsafe skill, dangerous skill
+
 **Trusted Installer**:
-An exact address whose plain download-and-run command, such as `curl … | sh`, is listed as a low Finding instead of a critical one. The app comes with a list of tools' official installers.
+An exact address whose plain download-and-run command, such as `curl … | sh`, is listed as a low Finding instead of a critical one, in every skill. The app comes with a list of tools' official installers, and the user can add their own.
 _Avoid_: Allowlist, safe installer, trusted site

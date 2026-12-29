@@ -1069,17 +1069,48 @@ button:disabled {
 }
 
 .finding-place {
+  color: var(--muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.finding-open {
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: 0.75rem;
   text-align: left;
-  overflow-wrap: anywhere;
 }
 
-.finding-place:hover {
+.finding-open:hover {
   text-decoration: underline;
+}
+
+.finding-accepted {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.finding-trust {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.finding-trust label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 0.78125rem;
+  cursor: pointer;
+}
+
+.finding-trust p {
+  margin: 2px 0 0;
+}
+
+.accept-findings {
+  margin-top: 8px;
 }
 
 .finding-explanation,
@@ -1370,6 +1401,72 @@ button:disabled {
 
 .settings-row > button {
   flex: none;
+}
+
+.trusted-installers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.trusted-installer-form {
+  display: flex;
+  gap: 8px;
+}
+
+.trusted-installer-form .field-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.trusted-installer-form .secondary {
+  flex: none;
+  height: 34px;
+}
+
+.trusted-installer-list {
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.trusted-installer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 0.78125rem;
+}
+
+.trusted-installer + .trusted-installer {
+  border-top: 1px solid var(--line);
+}
+
+.trusted-installer-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.trusted-installer-address {
+  color: var(--muted);
+  font-size: 0.71875rem;
+  overflow-wrap: anywhere;
+}
+
+.trusted-installer-note {
+  flex: none;
+  color: var(--faint);
+  font-size: 0.75rem;
 }
 
 .registry-list {
@@ -2013,6 +2110,21 @@ button:disabled {
   border-radius: 10px;
   background: var(--surface);
   box-shadow: 0 12px 40px var(--shadow);
+}
+
+.modal-wide {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+}
+
+.modal-wide .modal-body {
+  overflow-y: auto;
+}
+
+.modal-wide .modal-list {
+  margin-bottom: 12px;
 }
 
 .modal-title {

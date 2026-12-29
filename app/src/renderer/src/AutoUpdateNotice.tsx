@@ -14,6 +14,13 @@ export function AutoUpdateNotice({ result, onDismiss }: AutoUpdateNoticeProps): 
           Auto-updated {result.updated.length} {result.updated.length === 1 ? 'skill' : 'skills'}{' '}
           from {result.registryLabel}
         </p>
+        {result.held.length > 0 ? (
+          <ul className="update-all-held-back">
+            {result.held.map((skill) => (
+              <li key={skill.folderName}>{skill.name}: held back, needs review</li>
+            ))}
+          </ul>
+        ) : null}
         {result.failed.length > 0 ? (
           <ul className="update-all-failures">
             {result.failed.map((failure) => (

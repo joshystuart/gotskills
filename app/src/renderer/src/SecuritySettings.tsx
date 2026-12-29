@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import type { SecuritySettingsApi } from '../../shared/ipc'
+import { TrustedInstallers } from './TrustedInstallers'
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
@@ -46,7 +47,8 @@ export function SecuritySettings({ api }: { api: SecuritySettingsApi }): JSX.Ele
           <div className="settings-row-text">
             <span className="settings-row-label">Scan skills</span>
             <span className="settings-row-detail">
-              Checks skills for signs of danger before they’re installed.
+              Checks skills for signs of danger before they’re installed. When this is off, Auto
+              Update installs changes without checking them.
             </span>
           </div>
           <button
@@ -59,6 +61,7 @@ export function SecuritySettings({ api }: { api: SecuritySettingsApi }): JSX.Ele
             onClick={() => void toggle()}
           />
         </div>
+        <TrustedInstallers api={api} />
       </div>
       {error ? (
         <p className="settings-error" role="alert">

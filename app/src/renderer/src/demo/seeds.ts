@@ -18,7 +18,10 @@ export interface FakeSkill {
   /** ISO-8601 date of that commit. */
   updatedAt: string
   files: { path: string; content: string }[]
-  /** What a scan of the Skill finds; nothing when omitted. */
+  /**
+   * What a scan of the Skill finds, before the user accepts or trusts anything; nothing when
+   * omitted.
+   */
   findings?: SkillFinding[]
 }
 
@@ -215,6 +218,8 @@ const acmeSkills: FakeRemote = {
           line: 10,
           excerpt: INSTALL_UV,
           address: 'https://astral.sh/uv/install.sh',
+          canTrustAddress: false,
+          accepted: false,
         },
       ],
     },

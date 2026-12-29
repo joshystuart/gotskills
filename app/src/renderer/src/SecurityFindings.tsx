@@ -1,48 +1,15 @@
 import type { JSX } from 'react'
-import type { Severity, SkillFinding, SkillSummary } from '../../shared/ipc'
+import type { SkillSummary } from '../../shared/ipc'
+import { FindingItem } from './FindingItem'
+import { findingsToAccept } from './findings'
 
 interface SecurityFindingsProps {
   skill: SkillSummary
   onOpenFile: (path: string, line?: number) => void
   onOpenSettings: () => void
-}
-
-const SEVERITY_LABELS: Record<Severity, string> = {
-  critical: 'Critical',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-}
-
-function FindingItem({
-  finding,
-  onOpenFile,
-}: {
-  finding: SkillFinding
-  onOpenFile: SecurityFindingsProps['onOpenFile']
-}): JSX.Element {
-  const { severity, title, explanation, path, line, excerpt, address } = finding
-  return (
-    <li className="finding">
-      <div className="finding-head">
-        <span className={`finding-severity finding-severity-${severity}`}>
-          {SEVERITY_LABELS[severity]}
-        </span>
-        <span className="finding-title">{title}</span>
-        <button
-          type="button"
-          className="finding-place mono"
-          aria-label={line === undefined ? `Open ${path}` : `Open ${path} at line ${line}`}
-          onClick={() => onOpenFile(path, line)}
-        >
-          {line === undefined ? path : `${path}:${line}`}
-        </button>
-      </div>
-      {address ? <p className="finding-address mono">{address}</p> : null}
-      <p className="finding-explanation">{explanation}</p>
-      {excerpt ? <pre className="finding-excerpt">{excerpt}</pre> : null}
-    </li>
-  )
+  /** Asks the user to accept the findings; absent when that would change nothing. */
+  onAccept?: () => void
+  acceptDisabled: boolean
 }
 
 function UnscannedFiles({ files }: { files: string[] }): JSX.Element | null {
@@ -69,6 +36,8 @@ export function SecurityFindings({
   skill,
   onOpenFile,
   onOpenSettings,
+  onAccept,
+  acceptDisabled,
 }: SecurityFindingsProps): JSX.Element {
   const { scan } = skill
   const olderInstalled = skill.perTarget.some((target) => target.state === 'update-available')
@@ -108,6 +77,16 @@ export function SecurityFindings({
               ))}
             </ul>
           )}
+          {onAccept && findingsToAccept(scan).length > 0 ? (
+            <button
+              type="button"
+              className="fact-action accept-findings"
+              disabled={acceptDisabled}
+              onClick={onAccept}
+            >
+              Accept findings
+            </button>
+          ) : null}
           <UnscannedFiles files={scan.unscannedFiles} />
         </>
       )}

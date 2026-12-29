@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{named_params, Connection};
+use rusqlite::{named_params, Connection, OptionalExtension};
 
+use super::decisions::Decisions;
 use super::{Finding, ScannedFiles, SCANNER_VERSION};
 use crate::error::AppResult;
 use crate::types::SkillScan;
@@ -19,6 +20,9 @@ const CURRENT_SCAN: &str = "
      AND scan.content_hash = skill.head_content_hash
      AND scan.scanner_version = :scanner_version
      AND (scan.linked_revision IS NULL OR scan.linked_revision = marker.last_sync_revision)";
+
+/// A skill's registry id and folder name.
+pub type SkillKey = (String, String);
 
 /// A skill whose latest version has no complete result.
 pub struct SkillToScan {
@@ -49,6 +53,23 @@ pub fn skills_to_scan(conn: &Connection, registry_id: &str) -> AppResult<Vec<Ski
         )?
         .collect::<Result<_, _>>()?;
     Ok(skills)
+}
+
+/// One available skill, whether or not it needs a scan.
+pub fn available_skill(conn: &Connection, skill: &SkillKey) -> AppResult<Option<SkillToScan>> {
+    let content_hash = conn
+        .query_row(
+            "SELECT head_content_hash FROM skill
+             WHERE registry_id = ?1 AND folder_name = ?2
+               AND soft_deleted = 0 AND head_content_hash IS NOT NULL",
+            [&skill.0, &skill.1],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(content_hash.map(|content_hash| SkillToScan {
+        folder_name: skill.1.clone(),
+        content_hash,
+    }))
 }
 
 /// What came of scanning one skill.
@@ -94,17 +115,36 @@ pub fn save_scan(
     Ok(())
 }
 
-/// Every current result as the user sees it, by registry id and folder name. One
-/// that can't be read is left out, as if the skill wasn't scanned.
-pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), SkillScan>> {
+/// Every current result as the user sees it. One that can't be read is left out,
+/// as if the skill wasn't scanned.
+pub fn read_scans(conn: &Connection) -> AppResult<HashMap<SkillKey, SkillScan>> {
+    read_current(conn, None)
+}
+
+/// The current result of one skill as the user sees it, if there is one.
+pub fn read_scan(conn: &Connection, skill: &SkillKey) -> AppResult<Option<SkillScan>> {
+    Ok(read_current(conn, Some(skill))?.remove(skill))
+}
+
+fn read_current(
+    conn: &Connection,
+    only: Option<&SkillKey>,
+) -> AppResult<HashMap<SkillKey, SkillScan>> {
+    let decisions = Decisions::read(conn)?;
     let mut statement = conn.prepare(&format!(
         "SELECT skill.registry_id, skill.folder_name, scan.findings, scan.unscanned_files, scan.refusal
          FROM skill {CURRENT_SCAN}
-         WHERE scan.findings IS NOT NULL"
+         WHERE scan.findings IS NOT NULL
+           AND (:registry_id IS NULL
+                OR (skill.registry_id = :registry_id AND skill.folder_name = :folder_name))"
     ))?;
     let rows = statement
         .query_map(
-            named_params! { ":scanner_version": SCANNER_VERSION },
+            named_params! {
+                ":scanner_version": SCANNER_VERSION,
+                ":registry_id": only.map(|(registry_id, _)| registry_id),
+                ":folder_name": only.map(|(_, folder_name)| folder_name),
+            },
             |row| {
                 Ok((
                     (row.get(0)?, row.get(1)?),
@@ -117,18 +157,22 @@ pub fn read_scans(conn: &Connection) -> AppResult<HashMap<(String, String), Skil
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows
         .into_iter()
-        .filter_map(|(key, findings, unscanned_files, refusal)| {
+        .filter_map(|(skill, findings, unscanned_files, refusal)| {
             if let Some(reason) = refusal {
-                return Some((key, SkillScan::Refused { reason }));
+                return Some((skill, SkillScan::Refused { reason }));
             }
             let saved: Vec<Finding> = serde_json::from_str(&findings).ok()?;
-            let mut findings: Vec<_> = saved.iter().map(Finding::shown).collect();
+            let accepted = decisions.accepted_in(&skill);
+            let mut findings: Vec<_> = saved
+                .iter()
+                .map(|finding| finding.shown(&decisions.trusted, accepted))
+                .collect();
             findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity));
             let scan = SkillScan::Done {
                 findings,
                 unscanned_files: serde_json::from_str(&unscanned_files).ok()?,
             };
-            Some((key, scan))
+            Some((skill, scan))
         })
         .collect())
 }
