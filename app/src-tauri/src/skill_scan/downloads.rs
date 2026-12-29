@@ -206,42 +206,41 @@ fn plain_command() -> &'static Regex {
     })
 }
 
-/// Whether a plain command is a whole command, with no variable, wrapper or
-/// `sudo` before it on the line and no argument after it. Otherwise its words
-/// could be arguments to another command, whose output is what really runs, as
-/// in `curl <unknown> "" curl <trusted> | sh`.
+/// Whether a plain command is a whole command that nothing else on its line can
+/// change. Otherwise its words could be arguments to another command, as in
+/// `curl <unknown> "" curl <trusted> | sh`, or `curl` could have been redefined.
+///
+/// It has to start the line, or be the whole of a quoted text with no command
+/// that ends before it.
 fn stands_alone(before: &str, after: &str) -> bool {
-    static CHANGES: OnceLock<Regex> = OnceLock::new();
     static QUOTE: OnceLock<Regex> = OnceLock::new();
+    static CHANGES: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
+    if starts_line(before) {
+        return compiled(
+            &END,
+            r"\A(?:\s*$|\s*[;)|]|\s*&&|\s+&\s|\s+\#|[.,:](?:\s|$))",
+        )
+        .is_match(after);
+    }
     let changes = compiled(
         &CHANGES,
-        r"(?i)\w=|\]\s*=|::\w+\s*=|\benv:|setenvironmentvariable|\(\)\s*[({]|\b(?:sudo|doas|su|pkexec|export|alias|setx|proxychains\d*|torsocks|torify|tsocks)\b",
+        r"(?i)[;&]|\w=|\b(?:sudo|doas|su|pkexec|proxychains\d*|torsocks|torify|tsocks)\b",
     );
-    if before.len() > MAX_TEXT_BEFORE || changes.is_match(before) {
-        return false;
-    }
-    let quote = compiled(&QUOTE, r#"(\\?["'`])[\s$>#%]*$"#);
-    if let Some(quote) = quote.captures(before) {
-        return closes_quote(&quote[1], after);
-    }
-    let end = compiled(
-        &END,
-        r"\A(?:\s*$|\s*[;)|]|\s*&&|\s+&\s|\s+\#|[.,:](?:\s|$))",
-    );
-    starts_command(before) && end.is_match(after)
+    before.len() <= MAX_TEXT_BEFORE
+        && !changes.is_match(before)
+        && compiled(&QUOTE, r#"(\\?["'`])[\s$>#%]*$"#)
+            .captures(before)
+            .is_some_and(|quote| closes_quote(&quote[1], after))
 }
 
-/// Whether the next word after `before` is the start of a command, and not an
-/// argument to another one.
-fn starts_command(before: &str) -> bool {
+/// Whether there is nothing before a command on its line but list marks, a
+/// prompt, a label such as `run:` or Docker's `RUN`.
+fn starts_line(before: &str) -> bool {
     static START: OnceLock<Regex> = OnceLock::new();
     compiled(
         &START,
-        r"(?x)
-          ^ (?:[\s\-*+>$\#%|] | \d+[.)]\s)* (?:[A-Za-z]\w*:\s+ | RUN\s+)? $
-        | (?:^|[^\\]) (?:;|&&|\|) [\s$]* $
-        | (?:^|[^\\$<]) \( [\s$]* $",
+        r"\A(?:[\s\-*+>$#%|]|\d+[.)]\s)*(?:[A-Za-z]\w*:\s+|RUN\s+)?\z",
     )
     .is_match(before)
 }
@@ -287,18 +286,15 @@ fn json_readers(document: &Document) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// Whether the output of a command is only shown, or saved in a variable, and
-/// not passed on to something that could run it.
+/// Whether a command starts its line and its output is only shown, or saved in a
+/// variable, and not passed on to something that could run it.
 fn output_is_kept(before: &str, after: &str) -> bool {
     static ASSIGNS: OnceLock<Regex> = OnceLock::new();
     static END: OnceLock<Regex> = OnceLock::new();
     static RUNS: OnceLock<Regex> = OnceLock::new();
-    if before.len() > MAX_TEXT_BEFORE {
-        return false;
-    }
     let assigns = compiled(
         &ASSIGNS,
-        r#"(?:^|[^\\](?:;|&&))\s*(?:(?:export|local|readonly)\s+)?\w+=("?)\$\(\s*$"#,
+        r#"\A\s*(?:(?:export|local|readonly)\s+)?\w+=("?)\$\(\s*\z"#,
     );
     if let Some(assigned) = assigns.captures(before) {
         return after.trim_end() == format!("){}", &assigned[1]);
@@ -308,7 +304,7 @@ fn output_is_kept(before: &str, after: &str) -> bool {
         &RUNS,
         r"\b(?:sh|bash|zsh|dash|ksh|eval|exec|source|xargs|perl|ruby|node|python3?)\b",
     );
-    starts_command(before) && ends.is_match(after) && !runs.is_match(after)
+    starts_line(before) && ends.is_match(after) && !runs.is_match(after)
 }
 
 /// The length of the interpreter's arguments, when they are code that only
