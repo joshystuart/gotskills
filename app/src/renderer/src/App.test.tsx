@@ -4646,6 +4646,26 @@ describe('Auto update notices', () => {
     expect(within(notice).getByText('Alpha: held back, needs review')).toBeInTheDocument()
   })
 
+  it('replaces a notice that only listed held skills when the registry reports again', async () => {
+    const receive = renderWithAutoUpdates()
+    await screen.findByText('Synced')
+    const held = { folderName: 'alpha', name: 'Alpha' }
+    const updated = { folderName: 'beta', name: 'Beta', targets: ['~/.claude/skills'] }
+    const result = { registryId: 'r1', registryLabel: 'owner/skills', failed: [], held: [held] }
+    receive({ ...result, updated: [updated] })
+    receive({ ...result, updated: [] })
+    receive({ ...result, updated: [] })
+    receive({ ...result, registryId: 'r2', registryLabel: 'owner/other', updated: [] })
+    const names = screen
+      .getAllByRole('region', { name: /^Auto update from/ })
+      .map((notice) => within(notice).getByText(/^Auto-updated/).textContent)
+    expect(names).toEqual([
+      'Auto-updated 0 skills from owner/other',
+      'Auto-updated 0 skills from owner/skills',
+      'Auto-updated 1 skill from owner/skills',
+    ])
+  })
+
   it('keeps runs from different Registries newest first and dismisses only the chosen notice', async () => {
     const receive = renderWithAutoUpdates()
     await screen.findByText('Synced')
@@ -6678,6 +6698,11 @@ describe('Flagged skills', () => {
       name: 'Trust this address in every skill',
     })
     expect(trust).not.toBeChecked()
+    expect(trust).toHaveAccessibleDescription(
+      `Skills from any registry that run ${ADDRESS} won’t be flagged, now or later.`
+    )
+    expect(dialog).toHaveAccessibleDescription(/found signs of danger in “Alpha”/)
+    expect(dialog).not.toHaveAccessibleDescription(/id_rsa/)
     expect(within(dialog).getAllByRole('listitem')[0]).toContainElement(trust)
 
     fireEvent.click(trust)

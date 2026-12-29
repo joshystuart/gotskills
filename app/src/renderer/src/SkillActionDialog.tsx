@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useId, useState, type JSX } from 'react'
 import type {
   InstallTargetId,
   InstallTargetStatus,
@@ -54,6 +54,7 @@ export function SkillActionDialog({
   onCancel,
 }: SkillActionDialogProps): JSX.Element {
   const { action, skill, findings } = pending
+  const id = useId()
   const [trusted, setTrusted] = useState<string[]>([])
   const toggleTrust = (address: string): void =>
     setTrusted((current) =>
@@ -61,12 +62,41 @@ export function SkillActionDialog({
         ? current.filter((other) => other !== address)
         : [...current, address]
     )
+  const list = (
+    <ul className="finding-list" aria-label="Findings to accept">
+      {findings.map((finding, index) => {
+        const { address, canTrustAddress } = finding
+        const hintId = `${id}-trust-${index}`
+        return (
+          <FindingItem key={`${finding.fingerprint}-${index}`} finding={finding}>
+            {address && canTrustAddress ? (
+              <div className="finding-trust">
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-describedby={hintId}
+                    checked={trusted.includes(address)}
+                    onChange={() => toggleTrust(address)}
+                  />
+                  Trust this address in every skill
+                </label>
+                <p id={hintId}>
+                  Skills from any registry that run <span className="mono">{address}</span> won’t be
+                  flagged, now or later.
+                </p>
+              </div>
+            ) : null}
+          </FindingItem>
+        )
+      })}
+    </ul>
+  )
   return (
     <ConfirmDialog
       title={TITLES[action]}
       confirmLabel={confirmLabel(pending)}
       confirmDisabled={busy}
-      wide={findings.length > 0}
+      details={findings.length > 0 ? list : undefined}
       onConfirm={() => onConfirm(trusted)}
       onCancel={onCancel}
     >
@@ -83,34 +113,10 @@ export function SkillActionDialog({
         </>
       ) : null}
       {findings.length > 0 ? (
-        <>
-          <p>
-            A scan found signs of danger in “{skill.name}”. Accept them only if you know why they
-            are there.
-          </p>
-          <ul className="finding-list" aria-label="Findings to accept">
-            {findings.map((finding, index) => {
-              const { address, canTrustAddress } = finding
-              return (
-                <FindingItem key={`${finding.fingerprint}-${index}`} finding={finding}>
-                  {address && canTrustAddress ? (
-                    <div className="finding-trust">
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={trusted.includes(address)}
-                          onChange={() => toggleTrust(address)}
-                        />
-                        Trust this address in every skill
-                      </label>
-                      <p>Skills from any registry that run it won’t be flagged, now or later.</p>
-                    </div>
-                  ) : null}
-                </FindingItem>
-              )
-            })}
-          </ul>
-        </>
+        <p>
+          A scan found signs of danger in “{skill.name}”. Accept them only if you know why they are
+          there.
+        </p>
       ) : null}
     </ConfirmDialog>
   )

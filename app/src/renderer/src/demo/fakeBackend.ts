@@ -17,6 +17,7 @@ import {
   type RegistrySource,
   type RegistrySyncStatus,
   type RendererApi,
+  type Severity,
   type SkillFinding,
   type SkillScan,
   type SkillSummary,
@@ -57,24 +58,34 @@ const FAKE_CLI_VERSION = '1.5.15'
 /** A few of the backend's built-in Trusted Installers. */
 const BUILT_IN_INSTALLERS: Required<TrustedInstaller>[] = [
   { tool: 'Claude Code', address: 'https://claude.ai/install.sh' },
+  { tool: 'Claude Code', address: 'https://claude.ai/install.ps1' },
   { tool: 'uv', address: 'https://astral.sh/uv/install.sh' },
   { tool: 'Rust', address: 'https://sh.rustup.rs' },
 ]
 
 /** The form in which a typed address is trusted; throws the backend's reason when it can't be. */
 function trustedForm(typed: string): string {
-  const url = URL.parse(typed.trim())
-  if (url?.protocol !== 'https:') throw new Error('Enter a full address that starts with https://.')
-  const site = typed.split('//')[1].split(/[/?#]/)[0]
-  if (typed.includes('*')) throw new Error('Enter one exact address, without a wildcard.')
+  const address = typed.trim()
+  if (!/^https:\/\//i.test(address)) {
+    throw new Error('Enter a full address that starts with https://.')
+  }
+  const [, site, path] = /^.{8}([^/?#]*)(.*)$/su.exec(address)!
+  if (address.includes('*')) throw new Error('Enter one exact address, without a wildcard.')
   if (site.includes('@')) throw new Error('Leave out the user name and the “@”.')
-  if (site.includes(':')) throw new Error('Leave out the port.')
-  if (/[?#]/.test(typed)) throw new Error('Leave out everything from the “?” or “#” on.')
-  const address = typed.trim().endsWith('/') ? url.href : url.href.replace(/\/$/, '')
-  const builtIn = BUILT_IN_INSTALLERS.find((installer) => installer.address === address)
+  if (site.includes(':') && !site.includes('[')) throw new Error('Leave out the port.')
+  if (/[?#]/.test(path)) throw new Error('Leave out everything from the “?” or “#” on.')
+  if (!/^[\w.~%+@:/-]*$/.test(path)) {
+    throw new Error('Enter one address, without spaces or special characters.')
+  }
+  const url = URL.parse(address)
+  if (!url || !/^[a-z0-9.-]+$/.test(url.host)) throw new Error('This address doesn’t name a site.')
+  const plain = url.pathname === '/' ? url.origin : url.href
+  const builtIn = BUILT_IN_INSTALLERS.find((installer) => installer.address === plain)
   if (builtIn) throw new Error(`The official ${builtIn.tool} installer is already trusted.`)
-  return address
+  return plain
 }
+
+const SEVERITY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low']
 
 interface Marker {
   status: 'never' | 'synced' | 'failed'
@@ -346,7 +357,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   /** What a scan finds, with what the user accepted and trusts applied. */
   function shownFindings(registry: FakeRegistry, skill: FakeSkill): SkillFinding[] {
     const inSkill = accepted.get(skillId(registry.id, skill.folderName))
-    return (skill.findings ?? []).map((finding) =>
+    const shown = (skill.findings ?? []).map((finding): SkillFinding =>
       finding.canTrustAddress && finding.address && trusted.has(finding.address)
         ? {
             ...finding,
@@ -355,6 +366,9 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
             canTrustAddress: false,
           }
         : { ...finding, accepted: inSkill?.has(finding.fingerprint) ?? false }
+    )
+    return shown.sort(
+      (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity)
     )
   }
 

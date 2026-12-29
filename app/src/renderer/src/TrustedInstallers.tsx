@@ -119,7 +119,7 @@ export function TrustedInstallers({ api }: { api: SecuritySettingsApi }): JSX.El
       <ul className="trusted-installer-list" aria-label="Trusted installers">
         {[...added, ...builtIn].map((installer) => (
           <InstallerRow
-            key={installer.address}
+            key={`${installer.tool ?? ''} ${installer.address}`}
             installer={installer}
             disabled={saving}
             onRemove={(removed) => void save(() => api.removeTrustedInstaller(removed))}

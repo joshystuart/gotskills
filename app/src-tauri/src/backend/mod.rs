@@ -56,7 +56,7 @@ use crate::skill_scan::{
     decisions,
     installers::{built_in_tool, trusted_form, BUILT_IN},
     scan_skill,
-    store::{read_scan, save_scan, skills_to_scan, Outcome, SkillToScan},
+    store::{available_skill, read_scan, save_scan, skills_to_scan, Outcome, SkillToScan},
     ScannedFiles,
 };
 use crate::telemetry::TelemetryEventType;
@@ -436,7 +436,7 @@ impl Backend {
         if listed.and_then(|marker| marker.last_sync_revision).as_ref() != Some(&revision) {
             return Ok(());
         }
-        let skills = skills_to_scan(&self.db(), &registry.id, None)?;
+        let skills = skills_to_scan(&self.db(), &registry.id)?;
         for skill in skills {
             if !self.get_scan_skills() {
                 break;
@@ -476,9 +476,11 @@ impl Backend {
     }
 
     /// Refuse a skill with a finding that holds it back, unless scanning is off.
-    /// The caller holds the registry's mirror lock until the skill is copied, so
-    /// that what was scanned is what gets installed. A skill with no current and
-    /// complete result is scanned here first.
+    ///
+    /// The files are scanned here every time. A saved result is about a content
+    /// hash, and what Git wrote to disk can differ from that, as after a checkout
+    /// that failed halfway. The caller holds the registry's mirror lock until the
+    /// skill is copied, so that what was scanned is what gets installed.
     fn refuse_if_flagged(
         &self,
         registry: &StoredRegistry,
@@ -496,24 +498,24 @@ impl Backend {
         {
             return Err(AppError::failed(REVISION_REFUSED_MESSAGE));
         }
-        let unscanned = skills_to_scan(&self.db(), &registry.id, Some(folder_name))?;
-        for skill in &unscanned {
-            self.scan_listed_skill(registry, revision, skill)?;
-            self.events.catalogue_updated();
-        }
-        let skill = (registry.id.clone(), folder_name.to_string());
-        let scan = read_scan(&self.db(), &skill)?;
-        match scan {
-            Some(SkillScan::Done { findings, .. })
-                if findings.iter().any(SkillFinding::holds_back) =>
-            {
-                Err(AppError::flagged_skill(&registry.id, folder_name))
-            }
-            Some(_) => Ok(()),
-            None => Err(AppError::not_found(format!(
+        let key = (registry.id.clone(), folder_name.to_string());
+        let Some(skill) = available_skill(&self.db(), &key)? else {
+            return Err(AppError::not_found(format!(
                 "Skill \"{folder_name}\" is not in the catalogue"
-            ))),
+            )));
+        };
+        self.scan_listed_skill(registry, revision, &skill)?;
+        let scan = read_scan(&self.db(), &key)?;
+        let is_flagged = match scan {
+            Some(SkillScan::Done { findings, .. }) => findings.iter().any(SkillFinding::holds_back),
+            Some(SkillScan::Refused { .. }) => false,
+            _ => true,
+        };
+        if is_flagged {
+            self.events.catalogue_updated();
+            return Err(AppError::flagged_skill(&registry.id, folder_name));
         }
+        Ok(())
     }
 
     /// Scan the current snapshot of every enabled registry, without a sync.
@@ -1435,10 +1437,10 @@ impl Backend {
     /// Stop trusting an address the user added. Skills that use it are flagged
     /// again.
     pub fn remove_trusted_installer(&self, address: &str) -> AppResult<()> {
-        if built_in_tool(address).is_some() {
+        let was_added = decisions::stop_trusting(&self.db(), address)?;
+        if !was_added && built_in_tool(address).is_some() {
             return Err(AppError::invalid("A built-in installer can’t be removed."));
         }
-        decisions::stop_trusting(&self.db(), address)?;
         self.events.catalogue_updated();
         Ok(())
     }

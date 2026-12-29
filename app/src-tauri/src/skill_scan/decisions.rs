@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
-use super::installers::TrustedInstallers;
+use super::installers::{without_root_slash, TrustedInstallers};
 use super::store::{read_scan, SkillKey};
 use crate::db::transaction;
 use crate::error::{AppError, AppResult};
@@ -49,21 +49,22 @@ pub fn read_trusted(conn: &Connection) -> rusqlite::Result<TrustedInstallers> {
     Ok(TrustedInstallers { added })
 }
 
-/// Trust an address in its [`super::installers::trusted_form`].
+/// Trust an address that [`super::installers::can_be_trusted`].
 pub fn trust(conn: &Connection, address: &str) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO trusted_installer (address) VALUES (?1)",
-        [address],
+        [without_root_slash(address)],
     )?;
     Ok(())
 }
 
-pub fn stop_trusting(conn: &Connection, address: &str) -> rusqlite::Result<()> {
-    conn.execute(
+/// False when the user hadn't added this address.
+pub fn stop_trusting(conn: &Connection, address: &str) -> rusqlite::Result<bool> {
+    let removed = conn.execute(
         "DELETE FROM trusted_installer WHERE address = ?1",
-        [address],
+        [without_root_slash(address)],
     )?;
-    Ok(())
+    Ok(removed > 0)
 }
 
 /// Save what the user chose about the findings they were shown, all of it or

@@ -71,6 +71,15 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** An earlier notice that only listed held skills says nothing that the next one doesn't. */
+function isReplacedBy(earlier: AutoUpdateResult, next: AutoUpdateResult): boolean {
+  return (
+    earlier.registryId === next.registryId &&
+    earlier.updated.length === 0 &&
+    earlier.failed.length === 0
+  )
+}
+
 export function App({ api }: AppProps): JSX.Element {
   const appUpdate = useAppUpdate(api)
   const [autoUpdateNotices, setAutoUpdateNotices] = useState<
@@ -201,7 +210,10 @@ export function App({ api }: AppProps): JSX.Element {
     const offAutoUpdate = api.onAutoUpdateResult((result) => {
       if (!mounted) return
       const notice = { id: nextAutoUpdateNoticeId.current++, result }
-      setAutoUpdateNotices((notices) => [notice, ...notices])
+      setAutoUpdateNotices((notices) => [
+        notice,
+        ...notices.filter(({ result: earlier }) => !isReplacedBy(earlier, result)),
+      ])
     })
 
     return () => {

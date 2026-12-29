@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{named_params, Connection};
+use rusqlite::{named_params, Connection, OptionalExtension};
 
 use super::decisions::Decisions;
 use super::{Finding, ScannedFiles, SCANNER_VERSION};
@@ -30,30 +30,20 @@ pub struct SkillToScan {
     pub content_hash: String,
 }
 
-/// The available skills of one registry that need a scan, or only the one called
-/// `folder_name` if it does. A result that can't be read doesn't count.
-pub fn skills_to_scan(
-    conn: &Connection,
-    registry_id: &str,
-    folder_name: Option<&str>,
-) -> AppResult<Vec<SkillToScan>> {
+/// The available skills of one registry that need a scan.
+pub fn skills_to_scan(conn: &Connection, registry_id: &str) -> AppResult<Vec<SkillToScan>> {
     let mut statement = conn.prepare(&format!(
         "SELECT skill.folder_name, skill.head_content_hash
          FROM skill {CURRENT_SCAN}
          WHERE skill.registry_id = :registry_id
            AND skill.soft_deleted = 0
            AND skill.head_content_hash IS NOT NULL
-           AND (:folder_name IS NULL OR skill.folder_name = :folder_name)
-           AND NOT COALESCE(scan.complete AND json_valid(scan.findings), 0)
+           AND COALESCE(scan.complete, 0) = 0
          ORDER BY skill.folder_name"
     ))?;
     let skills = statement
         .query_map(
-            named_params! {
-                ":scanner_version": SCANNER_VERSION,
-                ":registry_id": registry_id,
-                ":folder_name": folder_name,
-            },
+            named_params! { ":scanner_version": SCANNER_VERSION, ":registry_id": registry_id },
             |row| {
                 Ok(SkillToScan {
                     folder_name: row.get(0)?,
@@ -65,6 +55,23 @@ pub fn skills_to_scan(
     Ok(skills)
 }
 
+/// One available skill, whether or not it needs a scan.
+pub fn available_skill(conn: &Connection, skill: &SkillKey) -> AppResult<Option<SkillToScan>> {
+    let content_hash = conn
+        .query_row(
+            "SELECT head_content_hash FROM skill
+             WHERE registry_id = ?1 AND folder_name = ?2
+               AND soft_deleted = 0 AND head_content_hash IS NOT NULL",
+            [&skill.0, &skill.1],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(content_hash.map(|content_hash| SkillToScan {
+        folder_name: skill.1.clone(),
+        content_hash,
+    }))
+}
+
 /// What came of scanning one skill.
 pub enum Outcome {
     Scanned(ScannedFiles),
@@ -72,8 +79,7 @@ pub enum Outcome {
     Refused(String),
 }
 
-/// Save a skill's result over its last one. A refusal counts as incomplete, so
-/// that it is checked again before each install. `linked_revision` is the registry
+/// Save a skill's result over its last one. `linked_revision` is the registry
 /// revision that was scanned, for a skill with links.
 pub fn save_scan(
     conn: &Connection,
@@ -84,7 +90,7 @@ pub fn save_scan(
 ) -> AppResult<()> {
     let (complete, findings, unscanned, refusal) = match outcome {
         Outcome::Scanned(scan) => (scan.complete, &scan.findings[..], &scan.unscanned[..], None),
-        Outcome::Refused(reason) => (false, &[][..], &[][..], Some(reason)),
+        Outcome::Refused(reason) => (true, &[][..], &[][..], Some(reason)),
     };
     conn.execute(
         "INSERT OR REPLACE INTO skill_scan (

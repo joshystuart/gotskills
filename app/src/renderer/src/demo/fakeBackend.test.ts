@@ -320,6 +320,9 @@ describe('holding back flagged skills in the fake backend', () => {
       ['https://tools.example.invalid/x.sh?a', '“?”'],
       ['https://*.example.invalid/x.sh', 'wildcard'],
       ['https://astral.sh/uv/install.sh', 'already'],
+      ['https://claude.ai/install.ps1', 'already'],
+      ['https://tools.example.invalid/x|y', 'spaces'],
+      ['https:/tools.example.invalid/x', 'https'],
     ]) {
       await expect(api.addTrustedInstaller(address)).rejects.toThrow(reason)
     }

@@ -60,45 +60,54 @@ impl TrustedInstallers {
             Some(tool) => Some(format!("Runs the official {tool} installer.")),
             None => self
                 .added
-                .contains(address)
+                .contains(without_root_slash(address))
                 .then(|| "Runs an installer you trust.".to_string()),
         }
     }
 }
 
+/// `https://example.com/` as `https://example.com`, which asks for the same thing.
+pub fn without_root_slash(address: &str) -> &str {
+    address
+        .strip_suffix('/')
+        .filter(|site| site.matches('/').count() == 2)
+        .unwrap_or(address)
+}
+
 /// The form in which an address the user typed is trusted, or the reason it
 /// can't be.
 pub fn trusted_form(typed: &str) -> Result<String, String> {
-    const HTTPS: &str = "Enter a full address that starts with https://.";
+    const HTTPS: &str = "https://";
     let typed = typed.trim();
-    let url = Url::parse(typed).map_err(|_| HTTPS)?;
-    if url.scheme() != "https" {
-        return Err(HTTPS.into());
+    let is_https = typed
+        .get(..HTTPS.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(HTTPS));
+    if !is_https {
+        return Err("Enter a full address that starts with https://.".into());
     }
-    let after_scheme = typed.split_once("//").map_or("", |(_, rest)| rest);
-    let site = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    let problem = if typed.contains('*') {
+    let rest = &typed[HTTPS.len()..];
+    let (site, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let address = plain_ascii(typed);
+    let reason = if typed.contains('*') {
         "Enter one exact address, without a wildcard."
     } else if site.contains('@') {
         "Leave out the user name and the “@”."
-    } else if site.contains(':') {
+    } else if site.contains(':') && !site.contains('[') {
         "Leave out the port."
-    } else if url.query().is_some() || url.fragment().is_some() {
+    } else if path.contains(['?', '#']) {
         "Leave out everything from the “?” or “#” on."
+    } else if !can_be_trusted(&format!("https://example.com{path}")) {
+        "Enter one address, without spaces or special characters."
+    } else if !can_be_trusted(&address) {
+        "This address doesn’t name a site."
     } else {
-        ""
+        let address = without_root_slash(&address);
+        return match built_in_tool(address) {
+            Some(tool) => Err(format!("The official {tool} installer is already trusted.")),
+            None => Ok(address.to_string()),
+        };
     };
-    if !problem.is_empty() {
-        return Err(problem.into());
-    }
-    let address = plain_ascii(typed);
-    if !can_be_trusted(&address) {
-        return Err("This address has characters that can’t be trusted.".into());
-    }
-    match built_in_tool(&address) {
-        Some(tool) => Err(format!("The official {tool} installer is already trusted.")),
-        None => Ok(address),
-    }
+    Err(reason.into())
 }
 
 /// Whether `address` is written the one way that can be trusted: plain `https`
