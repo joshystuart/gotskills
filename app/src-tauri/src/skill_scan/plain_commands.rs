@@ -21,6 +21,34 @@ use super::{compiled, with_ascii_boundaries};
 /// change what the command does.
 const MAX_TEXT_BEFORE: usize = 4 * 1024;
 
+const CURL: &str = "curl";
+const WGET: &str = "wget";
+const SHELL: &str = "(?:sh|bash|zsh|dash|ksh)";
+const EVAL: &str = "eval";
+const SOURCE: &str = "source";
+const WEB_REQUEST: &str = "(?i:irm|invoke-restmethod|iwr|invoke-webrequest)";
+const RUN_TEXT: &str = "(?i:iex|invoke-expression)";
+const POWERSHELL: &str = "(?i:powershell|pwsh)";
+const DOCKER_RUN: &str = "(?-i:RUN)";
+
+/// Every command that a trusted one can be made of. Nothing is trusted in a file
+/// that gives one of them another meaning, so a command that is added to a form
+/// below has to be in here.
+const COMMANDS: [&str; 9] = [
+    CURL,
+    WGET,
+    SHELL,
+    EVAL,
+    SOURCE,
+    WEB_REQUEST,
+    RUN_TEXT,
+    POWERSHELL,
+    DOCKER_RUN,
+];
+
+/// The folder that a shell can be written with.
+const SHELL_FOLDER: &str = "(?:/usr/bin/|/bin/)";
+
 /// A command that looks like it only fetches one address and runs it.
 pub struct PlainCommand {
     pub range: Range<usize>,
@@ -83,17 +111,17 @@ fn as_written(document: &Document, range: Range<usize>) -> String {
         .replace("\\\n", " ")
 }
 
-/// Whether the file gives `curl`, a shell or the like another meaning. Commands
-/// that use it aren't what they seem.
+/// Whether the file gives any of [`COMMANDS`] another meaning. Commands that use
+/// it aren't what they seem.
 pub fn redefines_a_command(text: &str) -> bool {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN
         .get_or_init(|| {
-            let names = "(?:curl|wget|sh|bash|zsh|dash|ksh|iex|irm|iwr|invoke-expression|invoke-restmethod|invoke-webrequest)";
+            let names = format!("(?:{})", COMMANDS.join("|"));
             with_ascii_boundaries(&format!(
                 r#"(?ix)
-                  \b{names}\s*\(\s*\) | (?-i:\bRUN)\s*\(\s*\)
-                | \bfunction\s+(?:\w+:)?(?:{names}|source|eval)\b | \b(?:function|alias):{names}\b
+                  \b{names}\s*\(\s*\)
+                | \bfunction\s+(?:\w+:|{SHELL_FOLDER})?{names}\b | \b(?:function|alias):{names}\b
                 | \balias\s [^\n]*? \b{names}\s*["'=] | \b(?:sal|nal|set-alias|new-alias)\s [^\n]*? \b{names}\b
                 | \bhash\s+-p\b | \bfunctions\[ | \.(?:curlrc|wgetrc)\b | \bCURL_HOME\b"#
             ))
@@ -120,18 +148,15 @@ fn plain_command() -> &'static Regex {
         let wget_option =
             r"(?:-q|--quiet|--https-only|--secure-protocol=TLSv1_2|-q?O\s*-|--output-document=-)";
         let fetch = format!(
-            r"(?:curl(?:\s+{curl_option})*\s+{address}(?:\s+{curl_option})*|wget(?:\s+{wget_option})*\s+{address}(?:\s+{wget_option})*)"
+            r"(?:{CURL}(?:\s+{curl_option})*\s+{address}(?:\s+{curl_option})*|{WGET}(?:\s+{wget_option})*\s+{address}(?:\s+{wget_option})*)"
         );
-        let shell = r"(?:sh|bash|zsh|dash|ksh)";
-        let web_request = r"(?i:irm|invoke-restmethod|iwr|invoke-webrequest)";
-        let run_text = r"(?i:iex|invoke-expression)";
         let forms = [
-            format!(r"{fetch}\s*\\?\|\s*(?:/usr/bin/|/bin/)?{shell}\b(?:\s+-s?)?"),
-            format!(r#"{shell}\s+-c\s+"\$\({fetch}\s*\)""#),
-            format!(r#"eval\s+"\$\({fetch}\s*\)""#),
-            format!(r"(?:{shell}|source)\s+<\({fetch}\s*\)"),
-            format!(r"{web_request}\s+{address}\s*\|\s*{run_text}\b"),
-            format!(r"{run_text}\s+\(\s*{web_request}\s+{address}\s*\)"),
+            format!(r"{fetch}\s*\\?\|\s*{SHELL_FOLDER}?{SHELL}\b(?:\s+-s?)?"),
+            format!(r#"{SHELL}\s+-c\s+"\$\({fetch}\s*\)""#),
+            format!(r#"{EVAL}\s+"\$\({fetch}\s*\)""#),
+            format!(r"(?:{SHELL}|{SOURCE})\s+<\({fetch}\s*\)"),
+            format!(r"{WEB_REQUEST}\s+{address}\s*\|\s*{RUN_TEXT}\b"),
+            format!(r"{RUN_TEXT}\s+\(\s*{WEB_REQUEST}\s+{address}\s*\)"),
         ];
         Regex::new(&format!(r"\b(?:{})", forms.join("|"))).expect("valid pattern")
     })
@@ -354,8 +379,9 @@ enum Open<'a> {
     Nothing,
     /// Up to this character, with whether a `\` escapes it.
     Quote(char, bool),
-    /// Up to a line that is only this word.
-    HereDocument(&'a str),
+    /// Up to a line that is only this word. Without one, nothing below it is
+    /// known to be outside it.
+    HereDocument(Option<&'a str>),
 }
 
 impl<'a> Nesting<'a> {
@@ -383,10 +409,11 @@ impl<'a> Nesting<'a> {
         self.open == Open::Nothing
     }
 
+    /// A line can start several here-documents. Only one with a plain closing
+    /// word, on its own, is followed to its end.
     fn read_line(&mut self, line: &'a str) {
-        static HERE_DOCUMENT: OnceLock<Regex> = OnceLock::new();
         if let Open::HereDocument(word) = self.open {
-            if line.trim() == word {
+            if word == Some(line.trim()) {
                 self.open = Open::Nothing;
             }
             return;
@@ -414,20 +441,39 @@ impl<'a> Nesting<'a> {
                         self.open = Open::Quote(c, last == '$');
                     }
                     '`' if self.setting == Setting::Prose => self.open = Open::Quote(c, false),
-                    '<' if document.is_none() && last != '<' => {
-                        document = compiled(&HERE_DOCUMENT, r#"\A<<[-~]?\s*["'\\]?([A-Za-z_]\w*)"#)
-                            .captures(&line[at..])
-                            .and_then(|found| Some(found.get(1)?.as_str()));
+                    '<' if last != '<' && starts_here_document(&line[at..]) => {
+                        let word = closing_word(&line[at..]).filter(|_| document.is_none());
+                        document = Some(Open::HereDocument(word));
                     }
                     _ => {}
                 },
             }
             last = c;
         }
-        if let (Open::Nothing, Some(word)) = (self.open, document) {
-            self.open = Open::HereDocument(word);
+        if let (Open::Nothing, Some(document)) = (self.open, document) {
+            self.open = document;
         }
     }
+}
+
+/// Whether text that starts with `<` starts a here-document. `<<<` passes on a
+/// single string.
+fn starts_here_document(text: &str) -> bool {
+    text.starts_with("<<") && !text.starts_with("<<<")
+}
+
+/// The word that ends a here-document, if it is a plain name. In any other, such
+/// as `E-F` or `'E F'`, a part of it could be taken for the whole word.
+fn closing_word(text: &str) -> Option<&str> {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    let name = r"([A-Za-z_]\w*)";
+    let pattern = format!(r#"\A<<-?\s*(?:'{name}'|"{name}"|\\?{name})(?:[\s;&|<>()]|\z)"#);
+    let word = compiled(&WORD, &pattern).captures(text)?;
+    word.iter()
+        .skip(1)
+        .flatten()
+        .next()
+        .map(|word| word.as_str())
 }
 
 /// Whether text in backticks is inline code in prose. In a program it is a
@@ -455,12 +501,12 @@ fn is_inline_code(before: &str, rest: &str, place: &Place) -> bool {
 
 /// What comes before a plain shell that runs quoted text, as in `bash -c "`.
 fn shell_for(before: &str) -> Option<&str> {
-    static SHELL: OnceLock<Regex> = OnceLock::new();
-    let shell = compiled(
-        &SHELL,
-        r"\b(?:(?:sh|bash|zsh|dash|ksh)\s+-c|(?i:powershell|pwsh)(?i:\s+-executionpolicy\s+\w+)?\s+-(?i:c|command))\s+\z",
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    let pattern = format!(
+        r"\b(?:{SHELL}\s+-c|{POWERSHELL}(?i:\s+-executionpolicy\s+\w+)?\s+-(?i:c|command))\s+\z"
     );
-    shell.find(before).map(|shell| &before[..shell.start()])
+    let shell = compiled(&PATTERN, &pattern).find(before)?;
+    Some(&before[..shell.start()])
 }
 
 /// Whether other quoted text is the only argument of a call that runs it, or a
@@ -493,11 +539,9 @@ fn is_only_run(before: &str, rest: &str, place: &Place) -> bool {
 /// it: `$curl` is a variable.
 fn starts_line(before: &str) -> bool {
     static START: OnceLock<Regex> = OnceLock::new();
-    compiled(
-        &START,
-        r"\A(?:\s|[>|]|(?:[\-*+$#%]|\d+[.)])\s)*(?:[A-Za-z]\w*:\s+|RUN\s+)?\z",
-    )
-    .is_match(before)
+    let pattern =
+        format!(r"\A(?:\s|[>|]|(?:[\-*+$#%]|\d+[.)])\s)*(?:[A-Za-z]\w*:\s+|{DOCKER_RUN}\s+)?\z");
+    compiled(&START, &pattern).is_match(before)
 }
 
 /// The text after a quoted command, if it ends right at its closing quote. If the
