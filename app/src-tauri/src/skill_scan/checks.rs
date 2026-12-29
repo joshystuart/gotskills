@@ -193,7 +193,11 @@ fn script_that_sends_secrets(matches: &mut Matches) {
         .filter(|line| network_call().is_match(line) || line.contains("://"))
         .map(str::trim)
         .collect();
-    let is_settled = destinations.iter().all(|line| names_its_address(line));
+    let is_import = |line: &&&str| line.starts_with("import ") || line.starts_with("from ");
+    let is_settled = destinations
+        .iter()
+        .filter(|line| !is_import(line))
+        .all(|line| names_its_address(line));
     let also_covers = if is_settled {
         hex_digest(Sha256::new_with_prefix(
             Vec::from_iter(destinations).join("\n"),

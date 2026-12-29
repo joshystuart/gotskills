@@ -9,6 +9,7 @@ mod downloads;
 mod excerpt;
 pub mod installers;
 mod kept_downloads;
+mod plain_commands;
 mod skillguard;
 pub mod store;
 

@@ -13,7 +13,7 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 
 use super::downloads::{
-    address_in, Command, RunsLater, DOWNLOAD_COMMAND, FETCH_CALL, FILTERS, INTERPRETER,
+    address_in, line_end, Command, RunsLater, DOWNLOAD_COMMAND, FETCH_CALL, FILTERS, INTERPRETER,
     MAX_COMMANDS, RUN_CALL, WRAPPERS,
 };
 use super::skillguard::document::Document;
@@ -25,7 +25,15 @@ use crate::mirror::local::{hash_field, hex_digest};
 const WORD: &str = r#"(?:\$\([^()\n]*\)|\$\{[^}\n]*\}|[^\s"'`,;&|()<>\[\]{}])+"#;
 
 /// What can stand between two words, also in a list such as `["bash", "x.sh"]`.
-const GAP: &str = r#"[\x20\t"'`,(\[=]"#;
+const GAP: &str = r#"(?:[\x20\t"'`,(\[=]|[,(\[]\s)"#;
+
+/// The same between a program and what it runs, where an `=` would make it the
+/// name of something else.
+const RUN_GAP: &str = r#"(?:[\x20\t"'`,(\[]|[,(\[]\s+)"#;
+
+/// Shells, which run what they are piped whatever their options are, unless one
+/// is `-c`.
+const SHELL: &str = r"(?:(?:[\w./~$-]*/)?(?:sh|bash|zsh|dash|ksh|csh|tcsh|fish)\b)";
 
 /// A download and the names it is kept under.
 struct Kept {
@@ -113,30 +121,32 @@ pub fn kept_downloads(document: &Document, text: &NormalizedText) -> Vec<Command
     for (name, at) in runs_in(&text.text) {
         runs.entry(names.id(name)).or_default().insert(lines.at(at));
     }
+    let mut digests: HashMap<BTreeSet<usize>, String> = HashMap::new();
     let as_command = |kept: Kept| {
         let from = lines.at(kept.runs_from);
         let kept_as: BTreeSet<usize> = kept.names.into_iter().map(|name| names.id(name)).collect();
-        let run_by = || {
-            let run_by = kept_as.iter().filter_map(|name| runs.get(name));
-            run_by.flat_map(|lines| lines.range(from..))
-        };
-        let first = *run_by().min()?;
+        let run_by = || kept_as.iter().filter_map(|name| runs.get(name));
+        let first = *run_by().filter_map(|run| run.range(from..).next()).min()?;
         let span = text.original_span(kept.range);
         let address = address_in(&document.text[span.clone()]);
         if document.is_data && address.is_none() {
             return None;
         }
-        let mut digest = Sha256::new();
-        for line in run_by() {
-            hash_field(&mut digest, lines.line(*line).as_bytes());
-        }
+        let digest = digests.get(&kept_as).cloned().unwrap_or_else(|| {
+            let mut digest = Sha256::new();
+            for line in run_by().flatten() {
+                hash_field(&mut digest, lines.line(*line).as_bytes());
+            }
+            hex_digest(digest)
+        });
+        digests.insert(kept_as, digest.clone());
         Some(Command {
             address,
             span,
             trustable: false,
             runs_later: Some(RunsLater {
                 line_number: document.line_number(text.original_offset(lines.starts[first])),
-                digest: hex_digest(digest),
+                digest,
             }),
         })
     };
@@ -190,7 +200,7 @@ fn saved_in_files(text: &str) -> Vec<Kept> {
         if text[from..].starts_with(['/', '-']) {
             continue;
         }
-        from = command_end(text, from);
+        from = command_end(text, found.start(), from);
         let arguments = &text[found.end()..from];
         kept.push(Kept {
             range: found.start()..from,
@@ -201,15 +211,26 @@ fn saved_in_files(text: &str) -> Vec<Kept> {
     kept
 }
 
-/// Where the command ends whose arguments start at `from`. A `;` in quotes, as in
+/// Where the command at `start` ends, whose arguments start at `from`. A `;` in quotes, as in
 /// a user agent, is part of it, and so are the lines of a longer text in quotes.
-/// A quote right after a word is the end of a text that the command is in.
-fn command_end(text: &str, from: usize) -> usize {
+/// A quote right after a word is the end of a text that the command is in. A call,
+/// or a list such as `["curl", …]`, goes on to its closing bracket.
+fn command_end(text: &str, start: usize, from: usize) -> usize {
     const MAX_QUOTED: usize = 4 * 1024;
     let bytes = text.as_bytes();
     let mut at = from;
+    let is_quote = |c: char| c == '"' || c == '\'';
+    let is_listed = text[..start].ends_with(is_quote) && text[from..].starts_with(is_quote);
+    if is_listed || text[from..].starts_with('(') {
+        let limit = bytes.len().min(from + MAX_QUOTED);
+        let end = bytes[from..limit]
+            .iter()
+            .position(|byte| matches!(byte, b')' | b']'));
+        return end.map_or_else(|| line_end(text, from), |end| from + end);
+    }
     while let Some(byte) = bytes.get(at) {
         match byte {
+            b'\n' if text[from..at].trim_end_matches('\r').ends_with(" `") => {}
             b'\n' | b';' => return at,
             b'&' | b'|' if bytes.get(at + 1) == Some(byte) => return at,
             b'"' | b'\'' if matches!(bytes[at - 1], b' ' | b'\t' | b'=' | b'(' | b',' | b'[') => {
@@ -274,11 +295,11 @@ fn kept_in_variables(text: &str, names: &mut Names) -> Vec<Kept> {
     let pattern = KEPT.get_or_init(|| {
         with_ascii_boundaries(&format!(
             r#"(?mx)
-              (\w+) = ["']? (?:\$\(|`) [^\n)]*? \b(?:curl|wget)\b [^\n]*
-            | \$(\w+) \s*=\s* \(* (?i:iwr|irm|invoke-webrequest|invoke-restmethod|new-object\s+(?:system\.)?net\.webclient)\b [^\n]*
+              (\w+) = ["']? (?:\$\(|`) [^\n)]*? \b(?:curl|wget)\b [^\n;]*
+            | \$(\w+) \s*=\s* \(* (?i:iwr|irm|invoke-webrequest|invoke-restmethod|new-object\s+(?:system\.)?net\.webclient)\b [^\n;]*
             | (\w+|\{{[^}}\n]*\}}) \s*=\s* [\w.\s(]* {FETCH_CALL} [^\n;]*
             | (\w+) \s*=\s* [^\n;]*? \b(?:popen|check_output|getoutput|execSync)\( [^\n;]*? \b(?:curl|wget)\b [^\n;]*
-            | {FETCH_CALL} [^\n]* \) \s+as\s+ (\w+)"#
+            | {FETCH_CALL} [^\n]*? \) \s+as\s+ (\w+)"#
         ))
     });
     let kept: Vec<Kept> = pattern
@@ -297,7 +318,10 @@ fn kept_in_variables(text: &str, names: &mut Names) -> Vec<Kept> {
     let mut from_download: HashSet<String> =
         kept.iter().flat_map(|kept| kept.names.clone()).collect();
     if !from_download.is_empty() {
-        let assigned = compiled(&ASSIGNED, r"(\w+)\s*=\s*(?:await\s+)?[(\s]*(\w+)");
+        let assigned = compiled(
+            &ASSIGNED,
+            r"(\w+)\s*(?:=|\bin\b)\s*(?:await\s+)?[(\s]*(\w+)",
+        );
         for found in assigned.captures_iter(text) {
             let (name, source) = (variable(&found[1]), variable(&found[2]));
             if from_download.contains(&source) && from_download.insert(name.clone()) {
@@ -341,16 +365,19 @@ fn written_files(text: &str) -> Vec<(String, &str)> {
             (?: \bopen\(\s* ["'] ({WORD}) ["'] [^\n)]* \)\.write
               | \bPath\(\s* ["'] ({WORD}) ["'] \s*\)\.write_\w+ )
               \( ([^\n]*)
-            | \b(?:writeFile|writeFileSync|file_put_contents|File\.write|IO\.write)\(\s* ["'`] ({WORD}) ["'`] \s*,([^\n]*)"#
+            | \b(?:writeFile|writeFileSync|file_put_contents|File\.write|IO\.write)\(\s* ["'`] ({WORD}) ["'`] \s*,\s*([^\n]*)"#
         ))
     });
     let opened = OPENED.get_or_init(|| {
         with_ascii_boundaries(&format!(
-            r#"(?mx) \bopen\(\s* ["'] ({WORD}) ["'] [^\n)]* \) \s+as\s+ (\w+)
-            | (\w+) \s*=\s* open\(\s* ["'] ({WORD}) ["']"#
+            r#"(?mx) \bopen\(\s* (["']?) ({WORD}) ["']? [^\n)]* \) \s+as\s+ (\w+)
+            | (\w+) \s*=\s* open\(\s* (["']?) ({WORD})"#
         ))
     });
-    let written = compiled(&WRITTEN, r"\b(\w+)\.write\(([^\n]*)");
+    let written = compiled(
+        &WRITTEN,
+        r"\b(\w+)\.write\(([^\n]*)|\bcopyfileobj\(\s*([^\n,]*),\s*(\w+)",
+    );
 
     let mut files = Vec::new();
     for found in at_once.captures_iter(text) {
@@ -361,16 +388,22 @@ fn written_files(text: &str) -> Vec<(String, &str)> {
     }
     let mut by_handle: HashMap<&str, String> = HashMap::new();
     for found in opened.captures_iter(text) {
-        let group = |index| found.get(index).map(|group| group.as_str());
-        let file = group(1).or(group(4)).and_then(name_of);
-        if let (Some(file), Some(handle)) = (file, group(2).or(group(3))) {
-            by_handle.insert(handle, file);
-        }
+        let group = |index| found.get(index).map_or("", |group| group.as_str());
+        let (quote, word, handle) = match found.get(3) {
+            Some(handle) => (group(1), group(2), handle.as_str()),
+            None => (group(5), group(6), group(4)),
+        };
+        let file = match quote {
+            "" => Some(variable(word)),
+            _ => name_of(word),
+        };
+        by_handle.extend(file.map(|file| (handle, file)));
     }
     for found in written.captures_iter(text) {
-        let handle = found.get(1).map_or("", |handle| handle.as_str());
-        if let (Some(file), Some(what)) = (by_handle.get(handle), found.get(2)) {
-            files.push((file.clone(), what.as_str()));
+        let group = |index| found.get(index).map(|group| group.as_str());
+        let handle = group(1).or(group(4)).unwrap_or_default();
+        if let (Some(file), Some(what)) = (by_handle.get(handle), group(2).or(group(3))) {
+            files.push((file.clone(), what));
         }
     }
     files
@@ -394,7 +427,9 @@ fn join_copies(text: &str, names: &mut Names) {
         }
     }
     let set = SET.get_or_init(|| {
-        with_ascii_boundaries(&format!(r#"(?mx)(?:^|[\s;&|(]) (\w+)=["']? ({WORD})"#))
+        with_ascii_boundaries(&format!(
+            r#"(?mx)(?:^|[\s;&|(]) (\w+)(?:=["']?|\s*=\s*["']) ({WORD})"#
+        ))
     });
     for found in set.captures_iter(text) {
         let is_file = found[2].contains(['.', '/', '$']);
@@ -416,27 +451,29 @@ fn runs_in(text: &str) -> Vec<(String, usize)> {
             r#"(?imx)
             (?:
               (?: ^ | [;&|(`"'{{] | \b(?:then|do|else)\s ) [\x20\t]* \. [\x20\t]+
-              | (?: ^ | [\s;&|(`"'\[=$>] )
+              | (?: ^ | [\s;&|(`"'\[=$>@] )
                 (?:
-                  (?: {INTERPRETER} | source | eval | sudo | doas | env | command | nohup | time | nice | setsid
-                    | execfile | java | -file | start-process | iex | invoke-expression
-                    | (?:\w+\.)+(?:run|call) | (?:\w+\.)* (?:check_call|check_output|popen|system|spawn|spawnsync|execsync|execfilesync)
+                  (?: {INTERPRETER} | eval | sudo | doas | nohup | setsid | execfile | java | -file | start-process | iex | invoke-expression
+                    | (?:subprocess|sp|asyncio|shelljs|shell)\.(?:run|call) | (?:\w+\.)* (?:check_call|check_output|popen|system|spawn|spawnsync|execsync|execfilesync)
                     | (?:child_process\.|cp\.)?exec )
-                  (?:{GAP}+ (?:-[oOWX]\s+\w+ | -[\w-]+(?:=\S+)?))*
-                  (?:\s*(?:/dev/stdin\s*)?<{{1,3}}\s*{GAP}* | {GAP}+)
+                  (?:{RUN_GAP}+ (?:-[oOWX]\s+\w+ | -[\w-]+(?:=\S+)?))*
+                  (?:\s*(?:/dev/stdin\s*)?<{{1,3}}\s*{RUN_GAP}* | {RUN_GAP}+)
                 )+
+              | (?: ^[\x20\t>$%\#]* | [;&|(`"'{{]\s* | \b(?:then|do|else)\s+ )
+                (?:source|time|command|env|nice) (?:\s+-\S+)* \s+ (?:/dev/stdin\s*<<<\s*)?
+              | \b(?:\w+\.)+(?:run|call)\(\s* \[? \s* ["'`]
             )
-            {GAP}* ({WORD})"#
+            {RUN_GAP}* ({WORD})"#
         ))
     });
     let by_request = BY_REQUEST.get_or_init(|| {
         with_ascii_boundaries(&format!(
-            r#"(?imx)\b(?:run|execute)\s+ (?:the\s+(?:\w+\s+)?)? {GAP}* ({WORD})"#
+            r#"(?imx)\b(?:run|execute|call)\s+ (?:the\s+(?:\w+\s+)?)? {GAP}* ({WORD})"#
         ))
     });
     let by_call = BY_CALL.get_or_init(|| {
         with_ascii_boundaries(
-            r"(?x) \b(?: \w+\.(?:run|call) | check_call | check_output | popen | system | spawn | spawnSync | execSync ) \(\s* (\w+) \s*[,)]",
+            r"(?x) \b(?: (?:subprocess|sp|asyncio|shelljs|shell)\.(?:run|call|exec) | check_call | check_output | popen | system | spawn | spawnSync | execSync ) \(\s* (\w+) \s*[,)]",
         )
     });
     let by_code = BY_CODE.get_or_init(|| {
@@ -448,8 +485,9 @@ fn runs_in(text: &str) -> Vec<(String, usize)> {
         with_ascii_boundaries(&format!(
             r#"(?imx)
             \b(?:cat|type|echo|printf|gc|get-content)\b ([^|;\n]*) \|\s*
-            {FILTERS} [\\({{\s]* {WRAPPERS} {INTERPRETER}
-            \s* (?: $ | [;&|)`"'\#] | -s\b | -(?:\s|$) | /dev/stdin )"#
+            {FILTERS} [\\({{\s]* {WRAPPERS}
+            (?: {SHELL} (?:\s+-[abd-z]+)* | {INTERPRETER} )
+            \s* (?: $ | \d?> | [;&|)`"'\#] | -s\b | -(?:\s|$) | /dev/stdin )"#
         ))
     });
 
@@ -460,6 +498,9 @@ fn runs_in(text: &str) -> Vec<(String, usize)> {
         .filter_map(|found| found.get(1))
     {
         add(found.as_str(), found.start());
+        if text[..found.start()].trim_end().ends_with([',', '(']) {
+            add(&variable(found.as_str()), found.start());
+        }
     }
     for found in by_call.captures_iter(text).filter_map(|found| found.get(1)) {
         add(&variable(found.as_str()), found.start());

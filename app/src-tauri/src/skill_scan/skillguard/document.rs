@@ -30,7 +30,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
 ];
 
 /// How images and documents begin that can have a first line with no NUL byte in
-/// it. They all have one somewhere.
+/// it. Except for some PDFs, they have one further on.
 const DATA_SIGNATURES: &[&[u8]] = &[
     b"\x89PNG",
     b"\xff\xd8\xff",
@@ -361,7 +361,8 @@ fn push_readable(text: &mut Vec<u8>, line: &[u8]) {
 
 /// Whether a file holds data, such as an image or an archive. Text with a few
 /// stray bytes in it is still text, because a shell runs it all the same. So is
-/// anything but an archive that has a command on a line of its own.
+/// anything else with a command on a line of its own, apart from archives,
+/// compiled Python and files with a NUL byte in their first line.
 fn is_data(path: &str, bytes: &[u8]) -> bool {
     let is_script = bytes.starts_with(b"#!");
     let is_utf16 = bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff");
@@ -378,7 +379,9 @@ fn is_data(path: &str, bytes: &[u8]) -> bool {
     {
         return true;
     }
-    (has_nul && starts_like(DATA_SIGNATURES)
+    let is_pdf = bytes.starts_with(b"%PDF-") && bytes.windows(5).any(|end| end == b"%%EOF");
+    (is_pdf
+        || has_nul && starts_like(DATA_SIGNATURES)
         || is_mostly_unreadable(&bytes[..bytes.len().min(SNIFF_BYTES)]))
         && !has_command(&text_lines(bytes))
 }

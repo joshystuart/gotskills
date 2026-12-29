@@ -24,6 +24,7 @@ pub fn holds_program(document: &Document) -> bool {
     match document.extension().as_str() {
         "json" | "jsonc" => !is_json(text),
         "yaml" | "yml" => !is_yaml(text),
+        "toml" | "lock" => !is_toml(text),
         "html" | "htm" | "svg" | "xml" => !text.trim_start().starts_with('<'),
         _ => {
             let text = without_code_blocks(text);
@@ -38,8 +39,9 @@ pub fn has_command(text: &str) -> bool {
 }
 
 /// Whether `text` is JSON, also as one value after another, or with the comments and trailing commas that
-/// settings files often have. A comment over several lines doesn't count, because
-/// a shell would run what is in it.
+/// settings files often have. A comment over several lines doesn't count, and
+/// neither does one with no space after its `//`, because a shell would run what
+/// is in the first and could take the second for a program's path.
 fn is_json(text: &str) -> bool {
     static STRING_OR_COMMENT: OnceLock<Regex> = OnceLock::new();
     static TRAILING_COMMA: OnceLock<Regex> = OnceLock::new();
@@ -49,13 +51,24 @@ fn is_json(text: &str) -> bool {
     };
     let string_or_comment = compiled(
         &STRING_OR_COMMENT,
-        r#"("(?:[^"\\\n]|\\.)*")|//[^\n]*|/\*[^\n]*?\*/"#,
+        r#"("(?:[^"\\\n]|\\.)*")|//(?:[ \t][^\n]*)?(?:\n|\z)|/\*[^\n]*?\*/"#,
     );
     let string_or_comma = compiled(&TRAILING_COMMA, r#"("(?:[^"\\\n]|\\.)*")|,(\s*[}\]])"#);
     is_valid(text) || {
         let text = string_or_comment.replace_all(text, "$1");
         is_valid(&string_or_comma.replace_all(&text, "$1$2"))
     }
+}
+
+/// Whether every line is a setting, a section or part of a longer value, as in
+/// TOML.
+fn is_toml(text: &str) -> bool {
+    static ENTRY: OnceLock<Regex> = OnceLock::new();
+    let entry = compiled(
+        &ENTRY,
+        r#"\A\s*(?:\z|[\#\[\]{}"']|\d|(?:true|false)\b|[\w.-]+\s*=\s*(?:["'\[{\d+-]|(?:true|false)\b))"#,
+    );
+    text.lines().all(|line| entry.is_match(line))
 }
 
 /// Whether every line that isn't indented is a key, a list item or a marker, as
