@@ -34,16 +34,32 @@ export function StaleDisclosures({
   )
 }
 
+interface HeldBackItem {
+  skillId: string
+  name: string
+  registryId: string
+}
+
 interface HeldBackListProps {
-  items: { skillId: string; name: string; registryId: string }[]
+  /** Skills from a stale Registry Snapshot. */
+  items: HeldBackItem[]
+  /** Flagged Skills. */
+  needsReview: HeldBackItem[]
   disclosures: StaleRegistryDisclosure[]
 }
 
-/** The skills a run held back, each naming its stale Registry and last sync. */
-export function HeldBackList({ items, disclosures }: HeldBackListProps): JSX.Element | null {
-  if (items.length === 0) return null
+/** The skills a run held back: the flagged ones, then the stale ones with their Registry and last sync. */
+export function HeldBackList({
+  items,
+  needsReview,
+  disclosures,
+}: HeldBackListProps): JSX.Element | null {
+  if (items.length + needsReview.length === 0) return null
   return (
     <ul className="update-all-held-back">
+      {needsReview.map((item) => (
+        <li key={item.skillId}>{item.name}: held back, needs review</li>
+      ))}
       {items.map((item) => {
         const disclosure = disclosures.find((d) => d.registryId === item.registryId)
         const detail = disclosure
@@ -57,4 +73,10 @@ export function HeldBackList({ items, disclosures }: HeldBackListProps): JSX.Ele
       })}
     </ul>
   )
+}
+
+/** How many flagged skills a bulk action leaves out, to follow another count. */
+export function needsReviewCount(count: number): string {
+  if (count === 0) return ''
+  return count === 1 ? ' · 1 needs review' : ` · ${count} need review`
 }

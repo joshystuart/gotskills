@@ -66,6 +66,7 @@ function renderReview(
     updateTargets: [CLAUDE, SHARED],
     staleBlocked: false,
     updateDisabled: false,
+    findingsChanged: false,
     onUpdate: vi.fn(),
     onClose: vi.fn(),
     ...overrides,
@@ -98,7 +99,7 @@ describe('UpdateReview', () => {
     expect(screen.getByText('diff', { selector: 'mark' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Update' }))
-    expect(onUpdate).toHaveBeenCalledWith([CLAUDE, SHARED])
+    expect(onUpdate).toHaveBeenCalledWith([CLAUDE, SHARED], [], [])
   })
 
   it('warns about local edits and updates only the install being shown', async () => {
@@ -129,7 +130,7 @@ describe('UpdateReview', () => {
     ])
 
     fireEvent.click(screen.getByRole('button', { name: 'Update Codex' }))
-    expect(onUpdate).toHaveBeenCalledWith([SHARED])
+    expect(onUpdate).toHaveBeenCalledWith([SHARED], [], [])
   })
 
   it('names the whole skill when the edited files are not known', async () => {

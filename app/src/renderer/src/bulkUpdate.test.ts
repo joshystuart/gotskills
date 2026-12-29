@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { CatalogueSnapshot, InstallRequest, InstallResult, SyncStatus } from '../../shared/ipc'
+import {
+  FlaggedSkillError,
+  type CatalogueSnapshot,
+  type InstallRequest,
+  type InstallResult,
+  type SkillScan,
+  type SyncStatus,
+} from '../../shared/ipc'
 import { runBulkUpdate, type BulkUpdateApi, type BulkUpdateProgress } from './bulkUpdate'
 import type { UpdateItem } from './cataloguePresentation'
 
@@ -425,6 +432,45 @@ describe('runBulkUpdate', () => {
     })
     expect(result.heldBack).toEqual([])
     expect(result.updated).toBe(2)
+  })
+
+  it('leaves out Skills the refresh flagged, and lists ones the backend refuses, as needing review', async () => {
+    const flagged: SkillScan = {
+      state: 'done',
+      findings: [
+        {
+          fingerprint: 'key',
+          severity: 'critical',
+          title: 'Uses a private SSH key',
+          explanation: 'This refers to a private SSH key.',
+          path: 'setup.sh',
+          excerpt: '',
+          canTrustAddress: false,
+          accepted: false,
+        },
+      ],
+      unscannedFiles: [],
+    }
+    const [a, b, c] = ['a', 'b', 'c'].map((name) =>
+      item({ folderName: name, skillId: `r1/${name}`, name, staleGated: name === 'b' })
+    )
+    const repair = vi.fn((req: InstallRequest) =>
+      req.folderName === 'c'
+        ? Promise.reject(new FlaggedSkillError('held back', 'r1', 'c'))
+        : Promise.resolve(installResult())
+    )
+    const skills = [skillFor(a), { ...skillFor(b), scan: flagged }, skillFor(c)]
+    const getCatalogue = vi.fn().mockResolvedValue(catalogue(skills))
+
+    const result = await runBulkUpdate({
+      api: fakeApi({ repair, getCatalogue }, []),
+      getRevision: () => 'rev1',
+      acknowledgeStale: true,
+    })
+
+    expect(repair.mock.calls.map(([req]) => req.folderName)).toEqual(['a', 'c'])
+    expect(result).toMatchObject({ updated: 1, failures: [], heldBack: [] })
+    expect(result.needsReview).toEqual([b, c])
   })
 
   it('holds back a Registry whose refresh failed — its Skills arrive stale and are not dispatched by default', async () => {

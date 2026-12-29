@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type {
   InstallTargetStatus,
   RegistrySyncStatus,
+  SkillFinding,
+  SkillScan,
   SkillSummary,
   SyncStatus,
 } from '../../shared/ipc'
@@ -176,6 +178,22 @@ describe('registryOwnerLabel', () => {
   })
 })
 
+/** A finished scan with one finding, which flags the Skill unless `overrides` say otherwise. */
+function scanWith(overrides: Partial<SkillFinding>): SkillScan {
+  const finding: SkillFinding = {
+    fingerprint: 'key',
+    severity: 'critical',
+    title: 'Uses a private SSH key',
+    explanation: 'This refers to a private SSH key.',
+    path: 'setup.sh',
+    excerpt: '',
+    canTrustAddress: false,
+    accepted: false,
+    ...overrides,
+  }
+  return { state: 'done', findings: [finding], unscannedFiles: [] }
+}
+
 describe('deriveUpdateItems', () => {
   it('yields no item for an empty catalogue', () => {
     expect(deriveUpdateItems([])).toEqual([])
@@ -249,6 +267,7 @@ describe('deriveUpdateWork', () => {
       all: [],
       ready: [],
       staleGated: [],
+      needsReview: [],
       disclosures: [],
     })
   })
@@ -275,6 +294,22 @@ describe('deriveUpdateWork', () => {
     expect(work.staleGated.map((i) => i.skillId)).toEqual(['r2/beta'])
     expect(work.all[1].staleGated).toBe(true)
     expect(work.ready.every((i) => !i.staleGated)).toBe(true)
+  })
+
+  it('keeps flagged Skills out of every other group, also stale ones', () => {
+    const skills = [
+      skill({ id: 'r1/alpha', perTarget: [behind], scan: scanWith({}) }),
+      skill({ id: 'r1/beta', perTarget: [behind], stale: true, scan: scanWith({}) }),
+      skill({ id: 'r1/gamma', perTarget: [behind], scan: scanWith({ accepted: true }) }),
+      skill({ id: 'r1/delta', perTarget: [], scan: scanWith({}) }),
+    ]
+
+    const work = deriveUpdateWork(skills, syncStatus())
+
+    expect(work.needsReview.map((i) => i.skillId)).toEqual(['r1/alpha', 'r1/beta'])
+    expect(work.all.map((i) => i.skillId)).toEqual(['r1/gamma'])
+    expect(work.staleGated).toEqual([])
+    expect(work.disclosures).toEqual([])
   })
 
   it('returns per-Registry disclosure data — label, last-synced time, affected count — only for stale Registries that contribute behind Skills', () => {
@@ -396,6 +431,35 @@ describe('rowAttention', () => {
       expect(attention?.label.cellText).toBe(cellText)
       expect(attention?.targets).toEqual([CLAUDE])
     }
+  })
+
+  it.each([
+    ['needs-repair', false, 'Repair'],
+    ['removed-from-registry', false, 'Removed'],
+    ['installed', true, 'Orphaned'],
+    ['update-available', false, 'Flagged'],
+    ['installed', false, 'Flagged'],
+    ['external', false, 'Flagged'],
+    ['other-registry', false, 'Flagged'],
+    ['not-installed', false, 'Flagged'],
+  ] as const)('labels a flagged skill that is %s (orphaned: %s) %s', (state, orphaned, text) => {
+    const flagged = skill({
+      orphaned,
+      scan: scanWith({}),
+      perTarget: [{ target: CLAUDE.id, state }],
+    })
+    expect(rowAttention(flagged, [CLAUDE, JUNIE])?.label.cellText).toBe(text)
+  })
+
+  it.each([
+    ['its finding is accepted', scanWith({ accepted: true })],
+    ['its address is trusted', scanWith({ severity: 'low' })],
+    ['its finding is medium', scanWith({ severity: 'medium' })],
+    ['scanning is off', { state: 'off' }],
+    ['it is not scanned yet', { state: 'pending' }],
+  ] as [string, SkillScan][])('has no Flagged label when %s', (_, scan) => {
+    const installed = skill({ scan, perTarget: [{ target: CLAUDE.id, state: 'installed' }] })
+    expect(rowAttention(installed, [CLAUDE])).toBeNull()
   })
 
   it('shows External for a skill installed in one target and external in another', () => {

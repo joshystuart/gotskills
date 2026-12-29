@@ -5,6 +5,7 @@ import {
   type RendererApi,
   type SkillFinding,
 } from '../../../shared/ipc'
+import { isFlagged } from '../findings'
 import { createFakeBackend } from './fakeBackend'
 import { ACME_SKILLS_REGISTRY_ID, seeds, type FakeSkill } from './seeds'
 
@@ -284,6 +285,50 @@ describe('holding back flagged skills in the fake backend', () => {
     expect((await codeReview()).scan).toMatchObject({ findings: [{ accepted: true }] })
     await api.install(request('code-review'))
     expect((await codeReview()).perTarget[0].state).toBe('installed')
+  })
+
+  it('accepts only findings that hold the skill back', async () => {
+    const acme = seeds.empty.remotes[0]
+    const medium: SkillFinding = { ...dangerous, fingerprint: 'medium', severity: 'medium' }
+    const skills = acme.skills.map((skill) => ({ ...skill, findings: [dangerous, medium] }))
+    const api = createFakeBackend(
+      { ...seeds.empty, remotes: [{ ...acme, skills }] },
+      { latencyMs: 0 }
+    )
+    await api.addRegistry({ url: acme.url })
+    await api.acceptFindings({
+      registryId: ACME_SKILLS_REGISTRY_ID,
+      folderName: 'code-review',
+      fingerprints: ['installer', 'medium'],
+      trustAddresses: [],
+    })
+    const { skills: shown } = await api.getCatalogue()
+    expect(shown.find((skill) => skill.folderName === 'code-review')?.scan).toMatchObject({
+      findings: [
+        { fingerprint: 'installer', accepted: true },
+        { fingerprint: 'medium', accepted: false },
+      ],
+    })
+  })
+
+  it('brings a flagged update beside a harmless one on the flagged seed', async () => {
+    const api = createFakeBackend(seeds.flagged, { latencyMs: 0 })
+    const flaggedSkills = async (): Promise<string[]> =>
+      (await api.getCatalogue()).skills.filter(isFlagged).map((skill) => skill.name)
+    expect(await flaggedSkills()).toEqual(['Release Notes'])
+
+    const { registries } = await api.refresh()
+
+    expect(await flaggedSkills()).toEqual(['Code Review', 'Release Notes'])
+    const request = {
+      registryId: ACME_SKILLS_REGISTRY_ID,
+      targets: [CLAUDE],
+      mirrorRevision: registries[0].revision ?? '',
+    }
+    await expect(api.repair({ ...request, folderName: 'code-review' })).rejects.toBeInstanceOf(
+      FlaggedSkillError
+    )
+    await expect(api.repair({ ...request, folderName: 'commit-messages' })).resolves.toBeDefined()
   })
 
   it('installs a flagged skill while scanning is off', async () => {

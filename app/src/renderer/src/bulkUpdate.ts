@@ -1,8 +1,9 @@
-import type {
-  CatalogueSnapshot,
-  InstallRequest,
-  InstallResult,
-  SyncAllResult,
+import {
+  FlaggedSkillError,
+  type CatalogueSnapshot,
+  type InstallRequest,
+  type InstallResult,
+  type SyncAllResult,
 } from '../../shared/ipc'
 import { deriveUpdateWork, type UpdateItem } from './cataloguePresentation'
 
@@ -47,6 +48,12 @@ export interface BulkUpdateResult {
    * is still behind and is naturally part of the next run.
    */
   heldBack: UpdateItem[]
+  /**
+   * Flagged Skills, left out whatever the acknowledgement says, including any
+   * that only turned out to be flagged when it was their turn. Never reported
+   * as failures.
+   */
+  needsReview: UpdateItem[]
 }
 
 export interface RunBulkUpdateOptions {
@@ -94,7 +101,7 @@ function errorReason(err: unknown): string {
  * result reports the cancellation alongside what did land. Items supplied by
  * a stale Registry Snapshot are held back unless the run-level
  * acknowledgement is on, in which case they — and only they — carry the
- * stale acknowledgement flag.
+ * stale acknowledgement flag. Flagged Skills are never dispatched.
  */
 export async function runBulkUpdate(options: RunBulkUpdateOptions): Promise<BulkUpdateResult> {
   const { api, getRevision, onProgress, isCancelled, acknowledgeStale } = options
@@ -109,12 +116,14 @@ export async function runBulkUpdate(options: RunBulkUpdateOptions): Promise<Bulk
   const heldBack = acknowledgeStale === true ? [] : work.staleGated
   const items = work.all.filter((item) => acknowledgeStale === true || !item.staleGated)
 
+  const needsReview = [...work.needsReview]
+
   let updated = 0
   const failures: BulkUpdateFailure[] = []
 
   for (let index = 0; index < items.length; index++) {
     if (isCancelled?.()) {
-      return { updated, failures, cancelled: true, items, heldBack }
+      return { updated, failures, cancelled: true, items, heldBack, needsReview }
     }
 
     const item = items[index]
@@ -138,9 +147,10 @@ export async function runBulkUpdate(options: RunBulkUpdateOptions): Promise<Bulk
       await api.repair(request)
       updated++
     } catch (err) {
-      failures.push({ item, reason: errorReason(err) })
+      if (err instanceof FlaggedSkillError) needsReview.push(item)
+      else failures.push({ item, reason: errorReason(err) })
     }
   }
 
-  return { updated, failures, cancelled: false, items, heldBack }
+  return { updated, failures, cancelled: false, items, heldBack, needsReview }
 }

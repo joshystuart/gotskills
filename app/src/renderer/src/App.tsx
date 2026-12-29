@@ -18,7 +18,7 @@ import { deriveInstallWork, runBulkInstall } from './bulkInstall'
 import { deriveUninstallWork, runBulkUninstall } from './bulkUninstall'
 import { runBulkUpdate } from './bulkUpdate'
 import { AppearanceSettings } from './AppearanceSettings'
-import { findingsToAccept } from './findings'
+import { findingsToAccept, isFlagged, sameFindings } from './findings'
 import { applyFontSize } from './fontSize'
 import { SecurityFindings } from './SecurityFindings'
 import { SecuritySettings } from './SecuritySettings'
@@ -32,7 +32,12 @@ import { ConfirmDialog } from './ConfirmDialog'
 import type { AddRegistrySource } from './AddRegistryRow'
 import { SettingsView } from './SettingsView'
 import { Sidebar } from './Sidebar'
-import { SkillActionDialog, type PendingSkillAction, type SkillAction } from './SkillActionDialog'
+import {
+  SkillActionDialog,
+  type PendingSkillAction,
+  type SkillAction,
+  type SkillActionRequest,
+} from './SkillActionDialog'
 import { SkillDetailPanel } from './SkillDetailPanel'
 import { SkillFilesSection, type OpenFile } from './SkillFilesSection'
 import {
@@ -71,6 +76,15 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** An open review of an update. */
+interface OpenReview {
+  skillId: string
+  /** The targets to update; every one that is behind when absent. */
+  targets?: InstallTargetId[]
+  /** True when the user was already asked, and the findings have changed since. */
+  findingsChanged: boolean
+}
+
 /** An earlier notice that only listed held skills says nothing that the next one doesn't. */
 function isReplacedBy(earlier: AutoUpdateResult, next: AutoUpdateResult): boolean {
   return (
@@ -89,6 +103,9 @@ export function App({ api }: AppProps): JSX.Element {
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [skills, setSkills] = useState<SkillSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  /** Kept live, so that an action that finishes late sees which Skill is open by then. */
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
   const [view, setView] = useState<CatalogueView>('all')
   const [registryFilter, setRegistryFilter] = useState<RegistryFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -120,7 +137,7 @@ export function App({ api }: AppProps): JSX.Element {
   const [pendingRegistryRemoval, setPendingRegistryRemoval] = useState<RegistryRecord | null>(null)
   const [highlightedRegistryId, setHighlightedRegistryId] = useState<string | null>(null)
   const [openFile, setOpenFile] = useState<(OpenFile & { skillId: string }) | null>(null)
-  const [reviewRequested, setReviewRequested] = useState(false)
+  const [review, setReview] = useState<OpenReview | null>(null)
   const [updateAllPhase, setUpdateAllPhase] = useState<UpdateAllPhase>({ kind: 'idle' })
   /**
    * The single run-level stale-Registry acknowledgement; deliberately one
@@ -237,7 +254,7 @@ export function App({ api }: AppProps): JSX.Element {
     setPendingRemoval(null)
     setAcknowledgedStale(false)
     setOpenFile(null)
-    setReviewRequested(false)
+    setReview(null)
   }, [selectedId])
 
   useEffect(() => {
@@ -682,6 +699,7 @@ export function App({ api }: AppProps): JSX.Element {
         updated: result.updated,
         failures: result.failures,
         heldBack: result.heldBack,
+        needsReview: result.needsReview,
         cancelled: result.cancelled,
       })
     } catch (err) {
@@ -724,9 +742,21 @@ export function App({ api }: AppProps): JSX.Element {
   function startAction(action: SkillAction, actionTargets: InstallTargetId[] = []): void {
     if (!selected || (action !== 'accept' && actionTargets.length === 0)) return
     const findings = findingsToAccept(selected.scan)
-    const next = { action, skill: selected, targets: actionTargets, findings }
-    if (findings.length > 0 || action === 'replace') setPendingAction(next)
-    else void runAction(next)
+    const request = { action, skill: selected, targets: actionTargets, findings }
+    if (findings.length > 0 || action === 'replace') ask(request, false)
+    else void runAction(request)
+  }
+
+  /** Show the user what they are asked to accept or replace: an update in its review. */
+  function ask(
+    { action, skill, targets: actionTargets, findings }: SkillActionRequest,
+    findingsChanged: boolean
+  ): void {
+    if (action === 'update') {
+      setReview({ skillId: skill.id, targets: actionTargets, findingsChanged })
+    } else {
+      setPendingAction({ action, skill, targets: actionTargets, findings, findingsChanged })
+    }
   }
 
   async function onConfirmAction(
@@ -734,14 +764,26 @@ export function App({ api }: AppProps): JSX.Element {
     trustAddresses: string[]
   ): Promise<void> {
     setPendingAction(null)
-    await runAction(confirmed, trustAddresses)
+    await runAction(confirmed, { trustAddresses })
   }
 
-  /** Accept the findings the user was shown, if any, then do what they asked for. */
-  async function runAction(
-    { action, skill, targets: actionTargets, findings }: PendingSkillAction,
-    trustAddresses: string[] = []
+  async function onConfirmReview(
+    confirmed: SkillActionRequest<'update'>,
+    trustAddresses: string[]
   ): Promise<void> {
+    setReview(null)
+    await runAction(confirmed, { trustAddresses })
+  }
+
+  /**
+   * Accept the findings the user was shown, if any, then do what they asked for. `answer` is absent
+   * when there was nothing to ask them.
+   */
+  async function runAction(
+    request: SkillActionRequest,
+    answer?: { trustAddresses: string[] }
+  ): Promise<void> {
+    const { action, skill, targets: actionTargets, findings } = request
     const revision = revisionFor(skill)
     if (!revision && action !== 'accept') {
       setInstallError('Catalogue has no synced revision yet. Refresh and try again.')
@@ -749,46 +791,62 @@ export function App({ api }: AppProps): JSX.Element {
     }
     setInstalling(true)
     setInstallError(null)
+    let accepted = findings.length === 0
     try {
-      if (findings.length > 0) {
+      if (!accepted) {
         await api.acceptFindings({
           registryId: skill.registryId,
           folderName: skill.folderName,
           fingerprints: findings.map((finding) => finding.fingerprint),
-          trustAddresses,
+          trustAddresses: answer?.trustAddresses ?? [],
         })
+        accepted = true
       }
       if (revision && action !== 'accept') {
         const replaceTargets = action === 'replace' ? actionTargets : []
-        const request = buildInstallRequest(skill, actionTargets, revision, replaceTargets)
+        const installRequest = buildInstallRequest(skill, actionTargets, revision, replaceTargets)
         const repairs = action === 'update' || action === 'repair'
-        setLastInstall(repairs ? await api.repair(request) : await api.install(request))
+        setLastInstall(
+          repairs ? await api.repair(installRequest) : await api.install(installRequest)
+        )
       }
-      await loadCatalogue()
+      const snapshot = await loadCatalogue()
+      const current = snapshot?.skills.find((s) => s.id === skill.id)
+      if (action === 'accept' && current && isFlagged(current)) {
+        ask({ ...request, skill: current, findings: findingsToAccept(current.scan) }, true)
+      }
     } catch (err) {
-      const asked =
-        err instanceof FlaggedSkillError && (await askAgain(action, skill, actionTargets))
-      if (!asked) setInstallError(errorMessage(err))
+      const mayBeFlagged = err instanceof FlaggedSkillError || findings.length > 0
+      const outcome = mayBeFlagged ? await askAgain(request, answer !== undefined) : 'same'
+      if (outcome === 'none-left' && !accepted) {
+        setInstallError(
+          'The findings changed while you were deciding, and none are left to accept. Nothing was saved or installed.'
+        )
+      } else if (outcome !== 'asked') {
+        setInstallError(errorMessage(err))
+      }
     } finally {
       setInstalling(false)
     }
   }
 
   /**
-   * The backend found something the user hasn't been shown: show it, for the same action. False
-   * when there is nothing to show.
+   * After a refusal, show the findings the Skill has now if they aren't the ones the user was
+   * shown, for the same action.
    */
   async function askAgain(
-    action: SkillAction,
-    refused: SkillSummary,
-    actionTargets: InstallTargetId[]
-  ): Promise<boolean> {
+    request: SkillActionRequest,
+    wasAsked: boolean
+  ): Promise<'asked' | 'same' | 'none-left'> {
     const snapshot = await loadCatalogue().catch(() => null)
-    const skill = snapshot?.skills.find((s) => s.id === refused.id)
-    const findings = skill ? findingsToAccept(skill.scan) : []
-    if (!skill || findings.length === 0) return false
-    setPendingAction({ action, skill, targets: actionTargets, findings })
-    return true
+    const skill = snapshot?.skills.find((s) => s.id === request.skill.id)
+    if (skill?.scan.state !== 'done') return 'same'
+    const findings = findingsToAccept(skill.scan)
+    if (findings.length === 0) return 'none-left'
+    if (sameFindings(findings, request.findings)) return 'same'
+    if (request.action === 'update' && selectedIdRef.current !== skill.id) return 'same'
+    ask({ ...request, skill, findings }, wasAsked)
+    return 'asked'
   }
 
   async function runUninstall(targetsToRemove: InstallTargetId[]): Promise<void> {
@@ -866,7 +924,11 @@ export function App({ api }: AppProps): JSX.Element {
   const shownFile = openFile?.skillId === selectedId ? openFile : null
   const showFile = (file: OpenFile | null): void =>
     setOpenFile(file && selectedId ? { ...file, skillId: selectedId } : null)
-  const reviewing = reviewRequested && showInstallControls && updateTargets.length > 0
+  const reviewTargets =
+    review && review.skillId === selectedId && showInstallControls
+      ? updateTargets.filter((target) => review.targets?.includes(target) ?? true)
+      : []
+  const reviewing = reviewTargets.length > 0
 
   return (
     <div className="app">
@@ -988,6 +1050,7 @@ export function App({ api }: AppProps): JSX.Element {
             ) : (
               <UpdateAllRegion
                 items={updateAllItems}
+                needsReview={updateAllWork.needsReview}
                 phase={updateAllPhase}
                 disabled={busy}
                 onRunAll={() => void onRunUpdateAll()}
@@ -1007,19 +1070,22 @@ export function App({ api }: AppProps): JSX.Element {
                 }
               />
             ))}
-            {selected && reviewing ? (
+            {selected && review && reviewing ? (
               <UpdateReview
                 api={api}
                 skill={selected}
                 targets={targets}
-                updateTargets={updateTargets}
+                updateTargets={reviewTargets}
                 staleBlocked={staleBlocked}
                 updateDisabled={repairDisabled}
-                onUpdate={(reviewed) => {
-                  setReviewRequested(false)
-                  startAction('update', reviewed)
-                }}
-                onClose={() => setReviewRequested(false)}
+                findingsChanged={review.findingsChanged}
+                onUpdate={(reviewed, findings, trustAddresses) =>
+                  void onConfirmReview(
+                    { action: 'update', skill: selected, targets: reviewed, findings },
+                    trustAddresses
+                  )
+                }
+                onClose={() => setReview(null)}
               />
             ) : null}
             <main className="split" hidden={reviewing}>
@@ -1051,7 +1117,7 @@ export function App({ api }: AppProps): JSX.Element {
                     onInstall: (chosen) => startAction('install', chosen),
                     onUpdate: (chosen) => startAction('update', chosen),
                     onReplace: (chosen) => startAction('replace', chosen),
-                    onReview: () => setReviewRequested(true),
+                    onReview: () => setReview({ skillId: selected.id, findingsChanged: false }),
                   }}
                   repairRemove={{
                     repairTargets,

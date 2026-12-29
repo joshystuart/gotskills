@@ -1,9 +1,10 @@
-import type {
-  InstallRequest,
-  InstallResult,
-  InstallTargetId,
-  SkillSummary,
-  SyncStatus,
+import {
+  FlaggedSkillError,
+  type InstallRequest,
+  type InstallResult,
+  type InstallTargetId,
+  type SkillSummary,
+  type SyncStatus,
 } from '../../shared/ipc'
 import {
   COLLISION_STATES,
@@ -11,6 +12,7 @@ import {
   targetsInStates,
   type StaleRegistryDisclosure,
 } from './cataloguePresentation'
+import { isFlagged } from './findings'
 
 /** One selected Skill's install work: the chosen targets it is missing from or will replace. */
 export interface InstallItem {
@@ -36,6 +38,8 @@ export interface InstallWork {
   skippedCollisions: number
   /** Stale Skills held back because the stale acknowledgement is off. */
   heldBack: InstallItem[]
+  /** Flagged Skills, stale or not, which are only installed one at a time, after a review. */
+  needsReview: InstallItem[]
   /** One per stale Registry among the installable Skills, acknowledged or not. */
   disclosures: StaleRegistryDisclosure[]
 }
@@ -61,6 +65,7 @@ export function deriveInstallWork(
   options: InstallWorkOptions
 ): InstallWork {
   const installable: InstallItem[] = []
+  const needsReview: InstallItem[] = []
   let skipped = 0
   let skippedCollisions = 0
   for (const skill of skills) {
@@ -76,7 +81,8 @@ export function deriveInstallWork(
       skipped++
       continue
     }
-    installable.push({
+    const group = isFlagged(skill) ? needsReview : installable
+    group.push({
       registryId: skill.registryId,
       folderName: skill.folderName,
       skillId: skill.id,
@@ -92,6 +98,7 @@ export function deriveInstallWork(
     skipped,
     skippedCollisions,
     heldBack: options.acknowledgeStale ? [] : stale,
+    needsReview,
     disclosures: staleDisclosures(stale, skills, options.status ?? null),
   }
 }
@@ -117,6 +124,8 @@ export interface BulkInstallResult {
   installed: number
   failures: BulkInstallFailure[]
   heldBack: InstallItem[]
+  /** Flagged Skills, including any that only turned out to be flagged when it was their turn. */
+  needsReview: InstallItem[]
   cancelled: boolean
 }
 
@@ -142,11 +151,14 @@ function errorReason(err: unknown): string {
 export async function runBulkInstall(options: RunBulkInstallOptions): Promise<BulkInstallResult> {
   const { api, work, getRevision, onProgress, isCancelled } = options
   const { items, heldBack } = work
+  const needsReview = [...work.needsReview]
   let installed = 0
   const failures: BulkInstallFailure[] = []
 
   for (let index = 0; index < items.length; index++) {
-    if (isCancelled?.()) return { installed, failures, heldBack, cancelled: true }
+    if (isCancelled?.()) {
+      return { installed, failures, heldBack, needsReview, cancelled: true }
+    }
 
     const item = items[index]
     onProgress?.({ index, total: items.length, item })
@@ -170,9 +182,10 @@ export async function runBulkInstall(options: RunBulkInstallOptions): Promise<Bu
       await api.install(request)
       installed++
     } catch (err) {
-      failures.push({ item, reason: errorReason(err) })
+      if (err instanceof FlaggedSkillError) needsReview.push(item)
+      else failures.push({ item, reason: errorReason(err) })
     }
   }
 
-  return { installed, failures, heldBack, cancelled: false }
+  return { installed, failures, heldBack, needsReview, cancelled: false }
 }

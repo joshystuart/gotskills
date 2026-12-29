@@ -12,7 +12,7 @@ describe('choosing the demo seed from the URL', () => {
 
   it('rejects an unknown seed and names the known ones', () => {
     expect(() => seedFromSearch('?seed=crowded')).toThrow(
-      'Unknown demo seed "crowded". Seeds: empty'
+      'Unknown demo seed "crowded". Seeds: empty, flagged'
     )
   })
 })

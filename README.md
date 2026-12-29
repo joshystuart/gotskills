@@ -62,10 +62,11 @@ _Screenshots use example catalogue data._
   syncs, on your Mac and without sending anything anywhere. A skill's detail
   panel lists what was found, such as hidden text, credential theft or scripts
   that download and run code, with the file, line and matched text. A skill with
-  serious findings isn't installed or updated until you accept them, and Auto
-  Update leaves it at the version you have. Scans look for known problems, so
-  finding none is no guarantee. Trust an installer's address or turn scans off
-  in Settings.
+  serious findings says "Flagged" in the list and isn't installed or updated
+  until you accept them. Auto Update leaves it at the version you have, and
+  installing or updating several skills at once leaves it out for you to
+  review. Scans look for known problems, so finding none is no guarantee. Trust
+  an installer's address or turn scans off in Settings.
 - **Registries your way.** Give registries friendly names and colours, sync
   them individually or together, and disable a registry while keeping its
   installed skills visible. Set how many registries sync at once in Settings.

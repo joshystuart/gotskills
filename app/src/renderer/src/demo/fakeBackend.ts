@@ -31,7 +31,7 @@ import {
 } from '../../../shared/ipc'
 import { canonicalizeRegistryUrl } from '../../../shared/registryUrl'
 import { shortSha } from '../../../shared/shortSha'
-import { findingsToAccept } from '../findings'
+import { holdsBack, isFlagged as isFlaggedSkill } from '../findings'
 import { compareFakeInstalls } from './compareFakeInstalls'
 import type { FakeRemote, FakeRemoteVersion, FakeSkill, Seed } from './seeds'
 
@@ -376,7 +376,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   function isFlagged(registry: FakeRegistry, skill: FakeSkill): boolean {
     if (!scanSkills) return false
     scannedVersions.add(versionKey(registry, skill))
-    return findingsToAccept(scanOf(registry, skill)).length > 0
+    return isFlaggedSkill({ scan: scanOf(registry, skill) })
   }
 
   async function acceptFindings(req: AcceptFindingsRequest): Promise<void> {
@@ -400,7 +400,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     const id = skillId(req.registryId, req.folderName)
     const inSkill = accepted.get(id) ?? new Set()
     named
-      .filter((finding) => !trusts(finding))
+      .filter((finding) => holdsBack(finding) && !trusts(finding))
       .forEach((finding) => inSkill.add(finding.fingerprint))
     accepted.set(id, inSkill)
     catalogueUpdated()

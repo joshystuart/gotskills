@@ -9,9 +9,11 @@ import {
   isInstalledLike,
   rowAttention,
   skillRegistryColour,
+  targetAttention,
   targetState,
   targetsWithSkill,
 } from './cataloguePresentation'
+import { isFlagged } from './findings'
 import { catalogueListTestIds as testIds } from './CatalogueList.testIds'
 
 interface CatalogueListProps {
@@ -40,6 +42,8 @@ function InstalledCell({
 }): JSX.Element {
   const installed = targetsWithSkill(skill, targets)
   const attention = rowAttention(skill, targets)
+  const ofTargets = targetAttention(skill, targets)
+  const flagged = isFlagged(skill)
   const level = installLevel(skill, targets)
   const external = targets.filter((target) => targetState(skill, target.id) === 'external')
   const otherRegistry = targets.filter(
@@ -53,10 +57,13 @@ function InstalledCell({
       </span>
     )
   }
+  const inNoTarget = installed.length + external.length + otherRegistry.length === 0
   const spoken = [
+    ...(flagged ? ['Flagged'] : []),
+    ...(inNoTarget ? ['Not installed'] : []),
     ...(installed.length > 0 ? [`Installed in ${labelList(installed)}`] : []),
-    ...(attention && !attention.collision
-      ? [`${attention.label.text} in ${labelList(attention.targets)}`]
+    ...(ofTargets && !ofTargets.collision
+      ? [`${ofTargets.label.text} in ${labelList(ofTargets.targets)}`]
       : []),
     ...(external.length > 0 ? [`External in ${labelList(external)}`] : []),
     ...(otherRegistry.length > 0
@@ -64,7 +71,7 @@ function InstalledCell({
       : []),
   ].join('. ')
   const detailed =
-    external.length + otherRegistry.length > 0 || attention?.state === 'update-available'
+    flagged || external.length + otherRegistry.length > 0 || attention?.state === 'update-available'
   return (
     <span className="installed-cell">
       <span className="sr-only">{spoken}</span>

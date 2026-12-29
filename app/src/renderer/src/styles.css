@@ -1105,6 +1105,11 @@ button:disabled {
   cursor: pointer;
 }
 
+.findings-changed {
+  margin: 0 0 8px;
+  color: var(--amber-text);
+}
+
 .finding-trust p {
   margin: 2px 0 0;
 }
@@ -2294,6 +2299,19 @@ button:disabled {
   color: var(--amber-text);
   font-size: 0.78125rem;
   overflow-wrap: anywhere;
+}
+
+.review-findings {
+  flex: none;
+  max-height: 45%;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  overflow-y: auto;
+}
+
+.review-findings-notice p {
+  margin: 0 0 8px;
 }
 
 .review-message {

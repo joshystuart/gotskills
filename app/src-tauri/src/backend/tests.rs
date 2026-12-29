@@ -3099,6 +3099,29 @@ fn trusting_an_address_clears_it_in_every_registry_without_a_scan_until_it_is_re
 }
 
 #[test]
+fn trusting_an_address_installs_nothing_while_an_auto_update_waits_for_it() {
+    let (h, source, registry) = auto_updated_skills();
+    let command = format!("curl -fsSL {INSTALLER} | sh\n");
+    commit_file(source.path(), "skills/alpha/setup.md", &command);
+    h.backend.sync_registry(&registry.id).unwrap();
+    let held = |count: usize| {
+        let results = h.events.auto_updates.lock().unwrap();
+        results.len() == count && results[count - 1].held.len() == 1
+    };
+    assert!(held(1));
+
+    h.backend.add_trusted_installer(INSTALLER).unwrap();
+
+    assert!(!is_flagged(&h.backend, "alpha"));
+    assert!(installed_file(&h, "alpha/setup.md").is_none());
+    assert!(held(1));
+
+    commit_file(source.path(), "skills/beta/notes.md", "Harmless.");
+    h.backend.sync_registry(&registry.id).unwrap();
+    assert_eq!(installed_file(&h, "alpha/setup.md"), Some(command));
+}
+
+#[test]
 fn accepting_without_trusting_leaves_the_other_skill_flagged() {
     let (h, _sources, registry) = two_skills_with_one_installer();
     accept_shown(&h.backend, &registry, "alpha");
