@@ -5,6 +5,7 @@ use crate::types::{Appearance, AppearancePatch, FontSize, Theme};
 const AUTO_DOWNLOAD_KEY: &str = "app-update-auto-download";
 const THEME_KEY: &str = "theme";
 const FONT_SIZE_KEY: &str = "font-size";
+const SCAN_SKILLS_KEY: &str = "scan-skills";
 const SYNC_CONCURRENCY_KEY: &str = "sync-concurrency";
 const SYNC_CONCURRENCY_RANGE: std::ops::RangeInclusive<usize> = 1..=8;
 const DEFAULT_SYNC_CONCURRENCY: usize = 4;
@@ -58,6 +59,16 @@ pub fn get_auto_download_app_updates(conn: &Connection) -> bool {
 
 pub fn set_auto_download_app_updates(conn: &Connection, enabled: bool) -> rusqlite::Result<()> {
     write_setting(conn, AUTO_DOWNLOAD_KEY, &enabled.to_string())
+}
+
+/// Whether skills are scanned. Only a stored `false` turns it off, so a missing
+/// or unreadable value leaves it on.
+pub fn get_scan_skills(conn: &Connection) -> bool {
+    read_setting(conn, SCAN_SKILLS_KEY).as_deref() != Some("false")
+}
+
+pub fn set_scan_skills(conn: &Connection, enabled: bool) -> rusqlite::Result<()> {
+    write_setting(conn, SCAN_SKILLS_KEY, &enabled.to_string())
 }
 
 /// Stored appearance; unknown or missing values read as Dark and Default.
@@ -191,6 +202,20 @@ mod tests {
             get_appearance(&db),
             appearance(Theme::Dark, FontSize::Default)
         );
+    }
+
+    #[test]
+    fn scanning_is_on_unless_false_is_stored() {
+        let db = open_in_memory().unwrap();
+        assert!(get_scan_skills(&db));
+        set_scan_skills(&db, false).unwrap();
+        assert!(!get_scan_skills(&db));
+        set_scan_skills(&db, true).unwrap();
+        assert!(get_scan_skills(&db));
+        write_setting(&db, SCAN_SKILLS_KEY, "maybe").unwrap();
+        assert!(get_scan_skills(&db));
+        db.execute("DROP TABLE app_setting", []).unwrap();
+        assert!(get_scan_skills(&db));
     }
 
     #[test]

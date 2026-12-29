@@ -42,6 +42,7 @@ function skill(overrides: Partial<SkillSummary> = {}): SkillSummary {
     stale: false,
     orphaned: false,
     softDeleted: false,
+    scan: { state: 'pending' },
     perTarget: [],
     ...overrides,
   }

@@ -84,6 +84,37 @@ export interface PerTargetState {
   occupant?: CollisionOccupant
 }
 
+/** How much a Finding matters. High and critical ones are signs of danger. */
+export type Severity = 'low' | 'medium' | 'high' | 'critical'
+
+/** One problem a Skill Scan found. */
+export interface SkillFinding {
+  /** Identifies the problem across versions of the Skill. */
+  fingerprint: string
+  severity: Severity
+  title: string
+  explanation: string
+  path: string
+  /** The first matched line, from 1; absent when the whole file is the problem. */
+  line?: number
+  /** The matched text with hidden characters spelt out; may be empty. */
+  excerpt: string
+  /** What a download-and-run command downloads, when it could be told. */
+  address?: string
+}
+
+/** The Skill Scan of a Skill's latest version. */
+export type SkillScan =
+  | { state: 'off' }
+  | { state: 'pending' }
+  | {
+      state: 'done'
+      /** Most severe first. */
+      findings: SkillFinding[]
+      /** Files that couldn't be read as text, such as images. */
+      unscannedFiles: string[]
+    }
+
 export interface SkillSummary {
   /** Stable Skill identity: Registry id + folder name. */
   registryId: string
@@ -112,6 +143,7 @@ export interface SkillSummary {
   updatedAt?: string
   softDeleted: boolean
   perTarget: PerTargetState[]
+  scan: SkillScan
 }
 
 export interface CatalogueSnapshot {
@@ -442,11 +474,24 @@ export interface SyncSettingsApi {
   setSyncConcurrency(concurrency: number): Promise<void>
 }
 
+export interface SecuritySettingsApi {
+  /** Whether Skills are scanned; on unless the user turned it off. */
+  getScanSkills(): Promise<boolean>
+  /** Turning it on scans every enabled Registry in the background, without a sync. */
+  setScanSkills(enabled: boolean): Promise<void>
+}
+
 export type Unsubscribe = () => void
 
 /** What the renderer actually receives on window.api: requests + event subscriptions. */
 export interface RendererApi
-  extends AppApi, AppUpdateApi, AppearanceApi, RegistryMenuApi, SyncSettingsApi {
+  extends
+    AppApi,
+    AppUpdateApi,
+    AppearanceApi,
+    RegistryMenuApi,
+    SyncSettingsApi,
+    SecuritySettingsApi {
   onAppUpdateState(cb: (state: AppUpdateState) => void): Unsubscribe
   onSyncStatus(cb: (status: SyncStatus) => void): Unsubscribe
   onCatalogueUpdated(cb: () => void): Unsubscribe
@@ -457,8 +502,8 @@ export interface RendererApi
  * Tauri command contract. Each IpcRequest key maps to the snake_case Rust command of the
  * same name (getCatalogue -> get_catalogue) invoked from api.ts. A single object argument is
  * sent as `{ request }`; scalar arguments are sent by name: `{ id }` for removeRegistry and
- * syncRegistry, `{ enabled }` for setAutoDownloadAppUpdates, `{ theme }` for setTheme and
- * `{ fontSize }` for setFontSize. Commands without arguments take none. `reconcile` sends
+ * syncRegistry, `{ enabled }` for setAutoDownloadAppUpdates and setScanSkills, `{ theme }` for
+ * setTheme and `{ fontSize }` for setFontSize. Commands without arguments take none. `reconcile` sends
  * `{ request }` with a null request when omitted. Events use the IpcEvent values as event names.
  * Failures reject with `{ kind, message, ...camelCase fields }`; kind
  * `installation-collision` carries occupant, folderName and target.
@@ -473,6 +518,8 @@ export const IpcRequest = {
   restartForAppUpdate: 'appUpdate:restart',
   getSyncConcurrency: 'settings:getSyncConcurrency',
   setSyncConcurrency: 'settings:setSyncConcurrency',
+  getScanSkills: 'settings:getScanSkills',
+  setScanSkills: 'settings:setScanSkills',
   getAppearance: 'appearance:get',
   setTheme: 'appearance:setTheme',
   setFontSize: 'appearance:setFontSize',

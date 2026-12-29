@@ -58,16 +58,30 @@ impl SnapshotError {
     }
 }
 
-fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
+/// Add a value to a hash with its length, so that two values can't run together.
+pub(crate) fn hash_field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_be_bytes());
     hash.update(bytes);
 }
 
-fn hex_digest(hash: Sha256) -> String {
+pub(crate) fn hex_digest(hash: Sha256) -> String {
     hash.finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// Add a whole file's contents to a hash.
+pub(crate) fn hash_file(path: &Path, hash: &mut Sha256) -> io::Result<()> {
+    let mut file = fs::File::open(path)?;
+    let mut buffer = [0; 65536];
+    loop {
+        let length = file.read(&mut buffer)?;
+        if length == 0 {
+            return Ok(());
+        }
+        hash.update(&buffer[..length]);
+    }
 }
 
 fn hash_tree(root: &Path, directory: &Path, hash: &mut Sha256) -> io::Result<SystemTime> {
@@ -89,15 +103,7 @@ fn hash_tree(root: &Path, directory: &Path, hash: &mut Sha256) -> io::Result<Sys
                 relative.to_string_lossy().replace('\\', "/").as_bytes(),
             );
             hash.update(metadata.len().to_be_bytes());
-            let mut file = fs::File::open(&path)?;
-            let mut buffer = [0; 65536];
-            loop {
-                let length = file.read(&mut buffer)?;
-                if length == 0 {
-                    break;
-                }
-                hash.update(&buffer[..length]);
-            }
+            hash_file(&path, hash)?;
             newest = newest.max(metadata.modified()?);
         }
     }

@@ -39,6 +39,7 @@ interface SettingsViewProps {
   appearanceSettings: JSX.Element
   appUpdateSettings: JSX.Element
   syncSettings: JSX.Element
+  securitySettings: JSX.Element
   registryBusy: boolean
   registryError: string | null
   highlightedRegistryId: string | null
@@ -455,6 +456,7 @@ export function SettingsView({
   appearanceSettings,
   appUpdateSettings,
   syncSettings,
+  securitySettings,
   registryBusy,
   registryError,
   highlightedRegistryId,
@@ -472,6 +474,7 @@ export function SettingsView({
         {appearanceSettings}
         {appUpdateSettings}
         {syncSettings}
+        {securitySettings}
         <section className="settings-section" aria-label="Registries">
           <h2 className="settings-subtitle">Registries</h2>
           <p className="settings-lead">

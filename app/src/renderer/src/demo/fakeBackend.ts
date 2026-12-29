@@ -15,6 +15,7 @@ import {
   type RegistrySource,
   type RegistrySyncStatus,
   type RendererApi,
+  type SkillScan,
   type SkillSummary,
   type SyncFailureReason,
   type SyncStatus,
@@ -170,6 +171,8 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
   let appUpdate: AppUpdateState = seed.appUpdate
   let autoDownload = true
   let syncConcurrency = 4
+  let scanSkills = true
+  const scannedVersions = new Set<string>()
   let generatedIds = 0
   const syncsByRemote = new Map<FakeRemote, number>()
 
@@ -295,6 +298,29 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
       })
   }
 
+  function versionKey(registry: FakeRegistry, skill: FakeSkill): string {
+    return `${skillId(registry.id, skill.folderName)}@${skill.provenanceSha}`
+  }
+
+  function scanSnapshot(registry: FakeRegistry): void {
+    if (!scanSkills) return
+    for (const skill of registry.snapshot) scannedVersions.add(versionKey(registry, skill))
+  }
+
+  function scanOf(registry: FakeRegistry, skill: FakeSkill): SkillScan {
+    if (!scanSkills) return { state: 'off' }
+    if (!scannedVersions.has(versionKey(registry, skill))) return { state: 'pending' }
+    return { state: 'done', findings: skill.findings ?? [], unscannedFiles: [] }
+  }
+
+  async function scanEnabledRegistries(): Promise<void> {
+    for (const registry of registries.filter((r) => r.enabled && !r.removed)) {
+      await wait(syncMs)
+      scanSnapshot(registry)
+      catalogueUpdated()
+    }
+  }
+
   function catalogue(): CatalogueSnapshot {
     const rows = registries
       .flatMap((registry) => registry.snapshot.map((skill) => ({ registry, skill })))
@@ -328,6 +354,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
       updatedAt: skill.updatedAt,
       softDeleted: false,
       perTarget: perTarget(registry, skill),
+      scan: scanOf(registry, skill),
     }))
     return { skills, syncStatus: syncStatus() }
   }
@@ -374,6 +401,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
         stale: false,
       }
       registry.snapshot = version.skills
+      scanSnapshot(registry)
     } else {
       registry.marker = {
         ...registry.marker,
@@ -429,6 +457,7 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
       stale: false,
     }
     registry.snapshot = version.skills
+    scanSnapshot(registry)
     registries.push(registry)
   }
   for (const seeded of seed.installs) {
@@ -736,6 +765,12 @@ export function createFakeBackend(seed: Seed, options: FakeBackendOptions = {}):
     getSyncConcurrency: async () => syncConcurrency,
     setSyncConcurrency: async (concurrency) => {
       syncConcurrency = concurrency
+    },
+    getScanSkills: async () => scanSkills,
+    setScanSkills: async (enabled) => {
+      scanSkills = enabled
+      catalogueUpdated()
+      if (enabled) void scanEnabledRegistries()
     },
     onAppUpdateState: (cb) => listen(appUpdateListeners, cb),
     onSyncStatus: (cb) => listen(statusListeners, cb),

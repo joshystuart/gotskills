@@ -178,6 +178,56 @@ pub struct PerTargetState {
     pub occupant: Option<CollisionOccupant>,
 }
 
+/// How much a Finding matters. High and critical findings are signs of an attack
+/// or of something no one can check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+/// One problem a Skill Scan found, as the user sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillFinding {
+    pub fingerprint: String,
+    pub severity: Severity,
+    pub title: String,
+    pub explanation: String,
+    pub path: String,
+    /// The first matched line, from 1; absent when the whole file is the problem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// The matched text with hidden characters spelt out; may be empty.
+    pub excerpt: String,
+    /// What a download-and-run command downloads, when it could be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+/// The Skill Scan of a skill's latest version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "state",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SkillScan {
+    /// Scanning is switched off in Settings.
+    Off,
+    /// There is no result for this version yet.
+    Pending,
+    Done {
+        /// Most severe first.
+        findings: Vec<SkillFinding>,
+        /// Files that couldn't be read as text, such as images.
+        unscanned_files: Vec<String>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillSummary {
@@ -196,6 +246,7 @@ pub struct SkillSummary {
     pub updated_at: Option<String>,
     pub soft_deleted: bool,
     pub per_target: Vec<PerTargetState>,
+    pub scan: SkillScan,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

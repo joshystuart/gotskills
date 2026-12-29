@@ -51,6 +51,7 @@ interface SkillDetailPanelProps {
   acknowledgedStale: boolean
   installError: string | null
   lastInstall: InstallResult | null
+  securitySection: ReactNode
   filesSection: ReactNode
   onAcknowledgedStaleChange: (acknowledged: boolean) => void
   onClose: () => void
@@ -68,6 +69,7 @@ export function SkillDetailPanel({
   acknowledgedStale,
   installError,
   lastInstall,
+  securitySection,
   filesSection,
   onAcknowledgedStaleChange,
   onClose,
@@ -264,6 +266,8 @@ export function SkillDetailPanel({
                 ))}
               </ul>
             ) : null}
+
+            {securitySection}
 
             <section className="on-this-mac" aria-label="On this Mac">
               <h2 className="on-this-mac-title">On this Mac</h2>

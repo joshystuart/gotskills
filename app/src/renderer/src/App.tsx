@@ -18,6 +18,8 @@ import { deriveUninstallWork, runBulkUninstall } from './bulkUninstall'
 import { runBulkUpdate } from './bulkUpdate'
 import { AppearanceSettings } from './AppearanceSettings'
 import { applyFontSize } from './fontSize'
+import { SecurityFindings } from './SecurityFindings'
+import { SecuritySettings } from './SecuritySettings'
 import { SyncSettings } from './SyncSettings'
 import { AppUpdateSettings } from './AppUpdateSettings'
 import { AppUpdateBanner } from './AppUpdateBanner'
@@ -29,7 +31,7 @@ import type { AddRegistrySource } from './AddRegistryRow'
 import { SettingsView } from './SettingsView'
 import { Sidebar } from './Sidebar'
 import { SkillDetailPanel } from './SkillDetailPanel'
-import { SkillFilesSection } from './SkillFilesSection'
+import { SkillFilesSection, type OpenFile } from './SkillFilesSection'
 import {
   bannerMessage,
   conflictPeers,
@@ -105,7 +107,7 @@ export function App({ api }: AppProps): JSX.Element {
   const [pendingReplace, setPendingReplace] = useState<InstallTargetId[] | null>(null)
   const [pendingRegistryRemoval, setPendingRegistryRemoval] = useState<RegistryRecord | null>(null)
   const [highlightedRegistryId, setHighlightedRegistryId] = useState<string | null>(null)
-  const [fileViewerOpen, setFileViewerOpen] = useState(false)
+  const [openFile, setOpenFile] = useState<(OpenFile & { skillId: string }) | null>(null)
   const [reviewRequested, setReviewRequested] = useState(false)
   const [updateAllPhase, setUpdateAllPhase] = useState<UpdateAllPhase>({ kind: 'idle' })
   /**
@@ -219,7 +221,7 @@ export function App({ api }: AppProps): JSX.Element {
     setLastInstall(null)
     setPendingRemoval(null)
     setAcknowledgedStale(false)
-    setFileViewerOpen(false)
+    setOpenFile(null)
     setReviewRequested(false)
   }, [selectedId])
 
@@ -821,6 +823,9 @@ export function App({ api }: AppProps): JSX.Element {
       )
       .map((p) => p.target) ?? []
   const showInstallControls = !!selected && !selected.softDeleted && !installedOnly
+  const shownFile = openFile?.skillId === selectedId ? openFile : null
+  const showFile = (file: OpenFile | null): void =>
+    setOpenFile(file && selectedId ? { ...file, skillId: selectedId } : null)
   const reviewing = reviewRequested && showInstallControls && updateTargets.length > 0
 
   return (
@@ -875,6 +880,7 @@ export function App({ api }: AppProps): JSX.Element {
         {settingsOpen ? (
           <SettingsView
             syncSettings={<SyncSettings api={api} />}
+            securitySettings={<SecuritySettings api={api} />}
             appearanceSettings={<AppearanceSettings api={api} />}
             appUpdateSettings={<AppUpdateSettings api={api} state={appUpdate.state} />}
             registries={registries}
@@ -1015,16 +1021,24 @@ export function App({ api }: AppProps): JSX.Element {
                     onRepair: runRepair,
                     onRemove: setPendingRemoval,
                   }}
-                  fileViewerOpen={fileViewerOpen}
+                  fileViewerOpen={shownFile !== null}
                   acknowledgedStale={acknowledgedStale}
                   installError={installError}
                   lastInstall={lastInstall}
+                  securitySection={
+                    <SecurityFindings
+                      skill={selected}
+                      onOpenFile={(path, line) => showFile({ path, line })}
+                      onOpenSettings={openSettings}
+                    />
+                  }
                   filesSection={
                     <SkillFilesSection
                       api={api}
                       skill={selected}
                       installedOnly={installedOnly}
-                      onFileOpenChange={setFileViewerOpen}
+                      openFile={shownFile}
+                      onOpenFile={showFile}
                     />
                   }
                   onAcknowledgedStaleChange={setAcknowledgedStale}

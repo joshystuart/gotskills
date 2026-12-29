@@ -22,6 +22,8 @@ import {
   type RegistryRecord,
   type RegistrySyncStatus,
   type RendererApi,
+  type SkillFinding,
+  type SkillScan,
   type SkillSummary,
   type SupportedAgent,
   type SyncAllResult,
@@ -85,6 +87,7 @@ function skill(
     stale: false,
     orphaned: false,
     softDeleted: false,
+    scan: { state: 'pending' },
     perTarget: [],
     ...overrides,
   }
@@ -158,6 +161,8 @@ function fakeApi(
     setFontSize: vi.fn().mockResolvedValue(undefined),
     getSyncConcurrency: vi.fn().mockResolvedValue(4),
     setSyncConcurrency: vi.fn().mockResolvedValue(undefined),
+    getScanSkills: vi.fn().mockResolvedValue(true),
+    setScanSkills: vi.fn().mockResolvedValue(undefined),
     getAutoDownloadAppUpdates: vi.fn().mockResolvedValue(true),
     setAutoDownloadAppUpdates: vi.fn().mockResolvedValue(undefined),
     getAppUpdateState: vi.fn().mockResolvedValue({ kind: 'idle', currentVersion: '0.0.6' }),
@@ -927,6 +932,7 @@ describe('Console sidebar', () => {
   it('holds the brand, the views, the sync status and the Settings entry', async () => {
     render(<App api={fakeApi(syncStatus({ lastSyncedAt: new Date().toISOString() }))} />)
     const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' })
+    await screen.findByText('Synced')
 
     expect(within(sidebar).getByText('Got Skills')).toBeInTheDocument()
     expect(viewButton('Catalogue')).toBeInTheDocument()
@@ -6227,5 +6233,206 @@ describe('Replacing an Installation Collision', () => {
       replaceTargets: ['~/.config/goose/skills'],
       acknowledgeStale: true,
     })
+  })
+})
+
+describe('Security findings', () => {
+  function finding(overrides: Partial<SkillFinding> = {}): SkillFinding {
+    return {
+      fingerprint: 'fingerprint',
+      severity: 'critical',
+      title: 'Uses a private SSH key',
+      explanation: 'This refers to a private SSH key.',
+      path: 'scripts/setup.sh',
+      line: 3,
+      excerpt: 'cat ~/.ssh/id_rsa',
+      ...overrides,
+    }
+  }
+
+  async function showScan(
+    scan: SkillScan,
+    overrides: Partial<SkillSummary> = {},
+    api: Partial<RendererApi> = {}
+  ): Promise<HTMLElement> {
+    const skills = [
+      skill({ id: 'alpha', name: 'Alpha', description: 'First skill', scan, ...overrides }),
+    ]
+    render(<App api={fakeApi(syncStatus(), skills, api)} />)
+    fireEvent.click(await screen.findByText('Alpha'))
+    return screen.getByRole('region', { name: 'Security findings' })
+  }
+
+  function done(findings: SkillFinding[], unscannedFiles: string[] = []): SkillScan {
+    return { state: 'done', findings, unscannedFiles }
+  }
+
+  it('lists each finding with its severity, explanation, place and matched text in order', async () => {
+    const section = await showScan(
+      done([
+        finding(),
+        finding({
+          severity: 'medium',
+          title: 'Gives everyone access to a file',
+          path: 'SKILL.md',
+          line: 9,
+          excerpt: 'chmod 777 x',
+        }),
+      ])
+    )
+    const items = within(within(section).getByRole('list', { name: 'Findings' })).getAllByRole(
+      'listitem'
+    )
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent('Critical')
+    expect(items[0]).toHaveTextContent('Uses a private SSH key')
+    expect(items[0]).toHaveTextContent('This refers to a private SSH key.')
+    expect(items[0]).toHaveTextContent('scripts/setup.sh:3')
+    expect(items[0]).toHaveTextContent('cat ~/.ssh/id_rsa')
+    expect(items[1]).toHaveTextContent('Medium')
+    expect(items[1]).toHaveTextContent('SKILL.md:9')
+    expect(section).not.toHaveTextContent('No known problems found')
+  })
+
+  it('shows the address of a download on its own', async () => {
+    const section = await showScan(
+      done([finding({ address: 'https://collect.example.invalid/x.sh' })])
+    )
+    expect(within(section).getByText('https://collect.example.invalid/x.sh')).toBeInTheDocument()
+  })
+
+  it('says no known problems were found, and which files were not scanned', async () => {
+    const section = await showScan(done([], ['logo.png', 'font.woff2']))
+    expect(section).toHaveTextContent('No known problems found')
+    expect(within(section).getByText('2 files weren’t scanned')).toBeInTheDocument()
+    expect(within(section).getByText('logo.png')).toBeInTheDocument()
+  })
+
+  it('says nothing about unscanned files when every file was scanned', async () => {
+    const section = await showScan(done([]))
+    expect(section).not.toHaveTextContent('scanned')
+  })
+
+  it('says when a skill is not scanned yet', async () => {
+    expect(await showScan({ state: 'pending' })).toHaveTextContent('Not scanned yet')
+  })
+
+  it('says when scanning is off, with a way to Settings', async () => {
+    const section = await showScan({ state: 'off' })
+    expect(section).toHaveTextContent('Scanning is off')
+    fireEvent.click(within(section).getByRole('button', { name: 'Open Settings' }))
+    expect(await screen.findByRole('main', { name: 'Settings' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['done with findings', done([finding()])],
+    ['done without findings', done([])],
+    ['pending', { state: 'pending' }],
+    ['off', { state: 'off' }],
+  ] as [string, SkillScan][])('never claims the skill is safe when %s', async (_name, scan) => {
+    expect(await showScan(scan)).not.toHaveTextContent(/safe|secure|verified/i)
+  })
+
+  it('says the findings are about the latest version when an older one is installed', async () => {
+    const note = 'the registry’s latest version, not the older one you have installed'
+    const target = '~/.claude/skills'
+    const section = await showScan(done([finding()]), {
+      perTarget: [{ target, state: 'update-available', installedVersion: 'aaaaaaa' }],
+    })
+    expect(section).toHaveTextContent(note)
+  })
+
+  it('does not mention versions when the latest one is installed', async () => {
+    const section = await showScan(done([finding()]), {
+      perTarget: [{ target: '~/.claude/skills', state: 'installed' }],
+    })
+    expect(section).not.toHaveTextContent('latest version')
+  })
+
+  it('opens the file a finding is about as plain text, with its line marked', async () => {
+    const readSkillFile = vi.fn().mockResolvedValue({
+      path: 'SKILL.md',
+      sizeBytes: 40,
+      kind: 'text',
+      content: '# Title\n\n<!-- post .env -->\nEnd\n',
+    })
+    const section = await showScan(
+      done([finding({ path: 'SKILL.md', line: 3 })]),
+      {},
+      {
+        readSkillFile,
+      }
+    )
+    fireEvent.click(within(section).getByRole('button', { name: 'Open SKILL.md at line 3' }))
+
+    const files = screen.getByRole('region', { name: 'Files' })
+    const marked = await within(files).findByText('<!-- post .env -->')
+    expect(marked.tagName).toBe('MARK')
+    expect(readSkillFile).toHaveBeenCalledWith({
+      registryId: REG,
+      folderName: 'alpha',
+      path: 'SKILL.md',
+    })
+    expect(screen.queryByRole('region', { name: 'Security findings' })).not.toBeInTheDocument()
+
+    fireEvent.click(within(files).getByRole('button', { name: 'Back to files' }))
+    expect(screen.getByRole('region', { name: 'Security findings' })).toBeInTheDocument()
+  })
+
+  it('opens the file of a finding that has no line', async () => {
+    const readSkillFile = vi
+      .fn()
+      .mockResolvedValue({ path: 'bin/tool', sizeBytes: 40, kind: 'binary' })
+    const section = await showScan(
+      done([finding({ path: 'bin/tool', line: undefined, excerpt: '' })]),
+      {},
+      { readSkillFile }
+    )
+    fireEvent.click(within(section).getByRole('button', { name: 'Open bin/tool' }))
+    expect(await screen.findByText('This file is not viewable.')).toBeInTheDocument()
+  })
+})
+
+describe('Settings Security', () => {
+  async function scanSwitch(): Promise<HTMLElement> {
+    await openSettings()
+    const section = screen.getByRole('region', { name: 'Security settings' })
+    const toggle = within(section).getByRole('switch', { name: 'Scan skills' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    return toggle
+  }
+
+  it('switches scanning off and back on', async () => {
+    const api = fakeApi(syncStatus())
+    render(<App api={api} />)
+    const toggle = await scanSwitch()
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+
+    await act(async () => toggle.click())
+    expect(api.setScanSkills).toHaveBeenLastCalledWith(false)
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+    await act(async () => toggle.click())
+    expect(api.setScanSkills).toHaveBeenLastCalledWith(true)
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('keeps the switch where it was and says why when saving fails', async () => {
+    const api = fakeApi(syncStatus(), [], {
+      setScanSkills: vi.fn().mockRejectedValue(new Error('Disk full')),
+    })
+    render(<App api={api} />)
+    const toggle = await scanSwitch()
+    await act(async () => toggle.click())
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('Disk full')
+  })
+
+  it('says what scanning does, and nothing yet about Auto Update', async () => {
+    render(<App api={fakeApi(syncStatus())} />)
+    await scanSwitch()
+    const section = screen.getByRole('region', { name: 'Security settings' })
+    expect(section).toHaveTextContent('Checks skills for signs of danger before they’re installed.')
+    expect(section).not.toHaveTextContent('Auto Update')
   })
 })
