@@ -246,8 +246,13 @@ fn on_run_event(app: &AppHandle, event: RunEvent) {
 }
 
 /// Start the Tauri application. At login it starts without a Dock icon and
-/// without taking the focus from the app in front.
+/// without taking the focus from the app in front, unless a copy is running.
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if started_in_background() && tray::is_already_running(&context.config().identifier) {
+        return;
+    }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!started_in_background());
@@ -317,7 +322,7 @@ pub fn run() {
             commands::compare_installs,
             commands::show_registry_menu,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Got Skills");
     #[cfg(target_os = "macos")]
     app.set_dock_visibility(!started_in_background());

@@ -19,6 +19,19 @@ pub fn started_in_background() -> bool {
     std::env::args_os().any(|arg| arg == BACKGROUND_ARG)
 }
 
+/// Whether another copy of the app is running, such as one that macOS reopened
+/// because it was open at the last logout.
+#[cfg(target_os = "macos")]
+pub fn is_already_running(bundle_id: &str) -> bool {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+
+    let this_process = std::process::id() as i32;
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle_id))
+        .iter()
+        .any(|app| app.processIdentifier() != this_process)
+}
+
 /// Add the menu bar icon.
 pub fn build(app: &App) -> tauri::Result<()> {
     let open = MenuItemBuilder::with_id(OPEN_ITEM, "Open Got Skills").build(app)?;
