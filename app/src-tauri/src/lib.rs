@@ -174,9 +174,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     apply_theme(&handle, backend.get_appearance().theme);
     tray::build(app)?;
-    if started_in_background() {
-        hide_main_window(&handle);
-    }
     start_background_work(&backend, &update, &notifier);
     app.manage(backend);
     app.manage(update);
@@ -248,9 +245,14 @@ fn on_run_event(app: &AppHandle, event: RunEvent) {
     }
 }
 
-/// Start the Tauri application.
+/// Start the Tauri application. At login it starts without a Dock icon and
+/// without taking the focus from the app in front.
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!started_in_background());
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = builder
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .arg(BACKGROUND_ARG)
@@ -316,6 +318,8 @@ pub fn run() {
             commands::show_registry_menu,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Got Skills")
-        .run(on_run_event);
+        .expect("error while building Got Skills");
+    #[cfg(target_os = "macos")]
+    app.set_dock_visibility(!started_in_background());
+    app.run(on_run_event);
 }
